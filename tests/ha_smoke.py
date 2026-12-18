@@ -3,6 +3,7 @@
 import asyncio
 import shutil
 import tempfile
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -75,13 +76,28 @@ async def run(config_dir: str) -> None:
             hass.states.async_remove(source)
             await hass.async_block_till_done()
             assert hass.states.get(temp).state == "unavailable"
-            # The field names and types match diagnostics (7). All readings are synthetic.
+            # Use synthetic records with the field layout seen on the 310A0792.
             reports = {
                 2: {
                     "code": 0,
-                    "data": {"this_month_statistics": 20.5, "this_day_statistics": 0.5},
+                    "data": {
+                        "this_month_statistics": 20.5,
+                        "dailyRecord": [
+                            {"reportDate": f"2026-12-{i:02d}", "statistics": amount}
+                            for i, amount in enumerate([12] * 13 + [11] * 4 + [5], 1)
+                        ],
+                    },
                 },
-                3: {"code": 0, "data": {"this_year_statistics": 407.8}},
+                3: {
+                    "code": 0,
+                    "data": {
+                        "this_month_statistics": 20.5,
+                        "yearRecord": [
+                            {"reportDate": f"2026-{i:02d}", "statistics": amount}
+                            for i, amount in enumerate([35.0] * 10 + [37.3, 20.5], 1)
+                        ],
+                    },
+                },
                 1: {
                     "code": 0,
                     "data": {
@@ -97,7 +113,9 @@ async def run(config_dir: str) -> None:
             cloud.request_signed_proxy.side_effect = lambda path, payload: reports[
                 payload["type"]
             ]
-            await entry.runtime_data.async_refresh()
+            with patch("custom_components.tsmartlife.dt_util") as local_clock:
+                local_clock.now.return_value.date.return_value = date(2026, 12, 18)
+                await entry.runtime_data.async_refresh()
             await hass.async_block_till_done()
             week = registry.async_get_entity_id(
                 "sensor", "tsmartlife", "1234_energy_week"
@@ -131,6 +149,8 @@ async def run(config_dir: str) -> None:
             assert "407.8" not in str(diag)
             assert diag["period_reports"]["month"]["status"] == "available"
             assert diag["period_reports"]["year"]["code"] == "0"
+            for name in ("month", "year"):
+                assert diag["period_reports"][name]["records"]["status"] == "validated"
             assert [
                 c.args[1]["type"]
                 for c in cloud.request_signed_proxy.await_args_list[-3:]

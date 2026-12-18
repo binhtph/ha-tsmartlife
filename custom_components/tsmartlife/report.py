@@ -7,6 +7,8 @@ from datetime import date
 from typing import Any
 
 from .const import PERIODS
+from .records import number as _number
+from .records import read_records
 
 # On 310A0792 type 1 without week returns this_week_* and last_week_*.
 # The app and the weekly totals match in kWh. Door time needs a separate check.
@@ -48,6 +50,7 @@ class Report:
     # Local HA attributes only. Never include these readings in diagnostics.
     week_raw: dict[str, float] = field(default_factory=dict)
     extras: dict[str, "Report"] = field(default_factory=dict)
+    records: dict[str, Any] = field(default_factory=dict)
 
 
 def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
@@ -92,16 +95,6 @@ def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
 
 def _key(value: str) -> str:
     return value.lower().replace("_", "").replace("-", "").replace("·", "").strip()
-
-
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (str, float, int)):
-        return None
-    try:
-        num = float(value)
-    except (ValueError, OverflowError):
-        return None
-    return num if math.isfinite(num) and num >= 0 else None
 
 
 def _shape(obj: Any, depth: int = 0) -> Any:
@@ -306,6 +299,7 @@ def parse_report(
     period: str = "week",
     today: date | None = None,
     door_unit: str | None = None,
+    month_kwh: float | None = None,
 ) -> Report:
     """Parse a single successful response, scoped to the selected appliance."""
     shape = _shape(response)
@@ -345,6 +339,7 @@ def parse_report(
 
     week_raw = {}
     hints = ()
+    records = {}
     if week_divisor is not None:
         current = _number(payload.get(f"this_{period}_statistics"))
         if period == "week":
@@ -383,8 +378,27 @@ def parse_report(
                 values[key] = current / scale
             if (previous := week_raw.get("last_week_statistics")) is not None:
                 values["energy_last_week"] = previous / scale
+            updates, records = read_records(
+                payload,
+                period,
+                today,
+                scale,
+                appliance_id,
+                DOOR_SECONDS.get(door_unit),
+                month_kwh,
+            )
+            for key, reading in updates.items():
+                if key == "energy_today":
+                    continue
+                if key in values and not math.isclose(reading, values[key]):
+                    values.pop(key)
+                    records["status"] = "conflicting_values"
+                else:
+                    values[key] = reading
             if period in ("week", "month"):
                 daily = set(_today_values(payload, today, scale, appliance_id))
+                if "energy_today" in updates:
+                    daily.add(updates["energy_today"])
                 if "energy_today" in values:
                     daily.add(values["energy_today"])
                 if len(daily) == 1:
@@ -400,16 +414,23 @@ def parse_report(
                     "unrecognized",
                     code="0",
                     shape=shape,
-                    hints=("missing_period_total",),
+                    hints=(records.get("status", "missing_period_total"),),
+                    records=records,
                 )
             values = {
                 k: v
                 for k, v in values.items()
-                if k == key or (k == "energy_today" and period == "month")
+                if k == key or (k.endswith("_today") and period == "month")
             }
 
     if not any(k.startswith("energy_") for k in values):
         return Report("unrecognized", code="0", shape=shape, week_raw=week_raw)
     return Report(
-        "available", values, code="0", shape=shape, hints=hints, week_raw=week_raw
+        "available",
+        values,
+        code="0",
+        shape=shape,
+        hints=hints,
+        week_raw=week_raw,
+        records=records,
     )

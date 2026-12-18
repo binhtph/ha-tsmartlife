@@ -20,6 +20,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "report_type_trial": coordinator.client.report_type_trial,
         "weekly_divisor": coordinator.client.week_divisor or None,
         "weekly_fields": sorted(snapshot.report.week_raw),
+        "records": snapshot.report.records,
         "door_time_unit": coordinator.client.door_unit,
         "extended_reports": coordinator.client.extended,
         "period_reports": {
@@ -29,6 +30,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
                 "code": detail.code,
                 "hints": list(detail.hints),
                 "response_shape": detail.shape,
+                "records": detail.records,
                 "received_fields": sorted(detail.values),
             }
             for number, name in EXTRA_REPORTS.items()

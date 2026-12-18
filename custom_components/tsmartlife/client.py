@@ -116,7 +116,12 @@ class Client:
             raise CloudUnavailable from None
 
     async def _request_report(
-        self, appliance_id: int, report_type: int | None, today: date | None
+        self,
+        appliance_id: int,
+        report_type: int | None,
+        today: date | None,
+        *,
+        month_kwh: float | None = None,
     ) -> Report:
         if report_type in self._paused:
             return self._paused[report_type]
@@ -133,11 +138,14 @@ class Client:
                     period=EXTRA_REPORTS.get(report_type, "week"),
                     today=today,
                     door_unit=self.door_unit,
+                    month_kwh=month_kwh,
                 )
         except API_ERRORS:
             return Report("connection_error")
         # Never reuse stale readings. Only cache terminal failures per report type.
-        if report.status in {"rejected", "unrecognized", "route_unavailable"}:
+        if report.status in {"rejected", "route_unavailable"} or (
+            report.status == "unrecognized" and not report.records
+        ):
             self._paused[report_type] = replace(report, values={}, week_raw={})
         return report
 
@@ -160,20 +168,30 @@ class Client:
             key = f"energy_{period}"
             if key in values:
                 continue
-            extra = await self._request_report(appliance_id, report_type, today)
+            extra = await self._request_report(
+                appliance_id, report_type, today, month_kwh=values.get("energy_month")
+            )
             extras[period] = extra
             if extra.status == "available":
                 values[key] = extra.values[key]
+                for name in ("door_open_count_today", "door_open_duration_today"):
+                    if name not in extra.values:
+                        continue
+                    if name in values and values[name] != extra.values[name]:
+                        values.pop(name)
+                        hints += ("conflicting_" + name,)
+                    else:
+                        values[name] = extra.values[name]
                 if "conflicting_day" in extra.hints:
                     values.pop("energy_today", None)
-                    hints = ("conflicting_day",)
+                    hints += ("conflicting_day",)
                 elif (
                     "conflicting_day" not in hints
                     and (day := extra.values.get("energy_today")) is not None
                 ):
                     if "energy_today" in values and values["energy_today"] != day:
                         values.pop("energy_today")
-                        hints = ("conflicting_day",)
+                        hints += ("conflicting_day",)
                     else:
                         values["energy_today"] = day
             elif "authorization" in extra.hints or extra.status == "route_unavailable":

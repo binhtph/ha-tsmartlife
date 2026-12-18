@@ -258,6 +258,140 @@ def ca_frame():
 
 
 class Reports(unittest.TestCase):
+    def test_daily_records_verify_scale_and_exact_date(self):
+        for factor in (1, 10, 100, 1000):
+            rows = [
+                {
+                    "reportDate": f"2026-12-{i:02d}",
+                    "statistics": round(amount * factor, 3),
+                    "doorOpenCount": i,
+                    "doorOpenTime": 20,
+                    "week": 1,
+                    "timezone": "GMT+7",
+                }
+                for i, amount in enumerate([1.3, 1.1, 1.3, 1.1, 1.1, 0.7], 13)
+            ]
+            rows.reverse()
+            data = {
+                "dailyRecord": rows,
+                "this_week_statistics": 6.6,
+                "this_week_doorOpenTime": 120,
+            }
+            r = parse_report(
+                {"code": 0, "data": data},
+                123,
+                week_divisor=1,
+                today=date(2026, 12, 18),
+                door_unit="s",
+            )
+            self.assertEqual(r.values["energy_today"], 0.7)
+            self.assertEqual(r.records["divisor"], factor)
+            self.assertEqual(r.values["door_open_count_today"], 18)
+            self.assertEqual(r.values["door_open_duration_today"], 20)
+            self.assertNotIn("2026", str(r.records))
+
+    def test_invalid_daily_record_keeps_week(self):
+        row = {"reportDate": "20261218", "statistics": 7}
+        for rows, reason in [
+            ([row], "incomplete_or_mismatched_total"),
+            ([row, row], "duplicate_period"),
+            ([{**row, "applianceId": "other"}], "device_mismatch"),
+            ([{**row, "reportDate": "2026-12-17"}], "no_today"),
+            ([{**row, "reportDate": "private"}], "unparsed_date"),
+        ]:
+            r = parse_report(
+                {"code": 0, "data": {"dailyRecord": rows, "this_week_statistics": 6.6}},
+                123,
+                week_divisor=1,
+                today=date(2026, 12, 18),
+            )
+            self.assertEqual(r.records["status"], reason)
+            self.assertEqual(r.values, {"energy_week": 6.6})
+            self.assertNotIn("private", str(r.records))
+
+    def test_month_day_epoch_and_zero(self):
+        rows = [
+            {"reportDate": "2026/01/01", "statistics": 1000},
+            {
+                "reportDate": "1767286800000",
+                "timezone": "+07:00",
+                "statistics": 0,
+                "doorOpenCount": 0,
+            },
+        ]
+        result = parse_report(
+            {"code": 0, "data": {"dailyRecord": rows, "this_month_statistics": 1.0}},
+            123,
+            week_divisor=1,
+            period="month",
+            today=date(2026, 1, 2),
+        )
+        self.assertEqual(
+            result.values,
+            {"energy_month": 1, "energy_today": 0, "door_open_count_today": 0},
+        )
+
+    def test_year_record_no_double_count(self):
+        rows = [
+            {"reportDate": "2025-12", "statistics": 50.0},
+            {"reportDate": "202601", "statistics": 30.1},
+            {"reportDate": "2026-02-01", "statistics": 22.2},
+            {"reportDate": "2026-03-01 00:00:00", "statistics": 11.7},
+            {"reportDate": "202604", "statistics": 0},
+        ]
+
+        def parse(records, ref=11.7, month_kwh=None):
+            data = {
+                "yearRecord": records,
+                "this_month_statistics": ref,
+                "last_month_statistics": 22.2,
+            }
+            return parse_report(
+                {"code": 0, "data": data},
+                123,
+                week_divisor=1,
+                period="year",
+                today=date(2026, 3, 18),
+                month_kwh=month_kwh,
+            )
+
+        r = parse(rows[::-1])
+        self.assertEqual(r.values, {"energy_year": 64.0})
+        self.assertEqual(r.records["months_present"], 3)
+        self.assertEqual(parse(rows, 0, 11.7).values, {"energy_year": 64.0})
+        for bad in (
+            parse(rows, 11.7, 12.1),
+            parse(rows, 13),
+            parse(rows[2:]),
+            parse(rows + [rows[2]]),
+            parse(rows, 0),
+        ):
+            self.assertEqual(bad.values, {})
+            self.assertEqual(bad.status, "unrecognized")
+            self.assertNotIn("2026", repr(bad.records))
+
+    def test_record_date_formats_and_mask(self):
+        for value in ("2026-2-1", "20260201001122", "02/01/2026"):
+            r = parse_report(
+                {
+                    "code": 0,
+                    "data": {
+                        "this_month_statistics": 0.7,
+                        "dailyRecord": [{"reportDate": value, "statistics": 7}],
+                    },
+                },
+                123,
+                period="month",
+                week_divisor=1,
+                today=date(2026, 2, 1),
+            )
+            if value == "02/01/2026":
+                self.assertNotIn("energy_today", r.values)
+                self.assertEqual(r.records["date_pattern"], "##/##/####")
+            else:
+                self.assertEqual(r.values["energy_today"], 0.7)
+            self.assertNotIn("2026", repr(r.records))
+
     def test_week_scale(self):
         for divisor in (1, 10, 100, 1000):
             self.assertEqual(match_week_divisor(6.438 * divisor, "6,4"), divisor)
@@ -645,6 +779,46 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report.hints, ("conflicting_day",))
         self.assertNotIn("energy_today", report.values)
         self.assertEqual(report.values["energy_year"], 407.8)
+
+    async def test_incomplete_year_can_recover_and_daily_fallback(self):
+        week = {"code": 0, "data": {"this_week_statistics": 6.5}}
+        month = {
+            "code": 0,
+            "data": {
+                "this_month_statistics": 2.3,
+                "dailyRecord": [
+                    {"reportDate": "20260201", "statistics": 10, "doorOpenCount": 5},
+                    {"reportDate": "20260202", "statistics": 13, "doorOpenCount": 8},
+                ],
+            },
+        }
+        year = {
+            "code": 0,
+            "data": {
+                "this_month_statistics": 2.3,
+                "yearRecord": [
+                    {"reportDate": "202601", "statistics": 30},
+                    {"reportDate": "202602", "statistics": 2.3},
+                ],
+            },
+        }
+        self.cloud.request_signed_proxy.side_effect = [
+            week,
+            month,
+            {"code": 0, "data": {"yearRecord": []}},
+            week,
+            month,
+            year,
+        ]
+        first = (await self.client.read(123, True, today=date(2026, 2, 2))).report
+        self.assertNotIn("energy_year", first.values)
+        self.assertEqual(first.values["energy_today"], 1.3)
+        self.assertEqual(first.values["door_open_count_today"], 8)
+        second = (await self.client.read(123, True, today=date(2026, 2, 2))).report
+        self.assertEqual(second.values["energy_year"], 32.3)
+        self.assertEqual(
+            second.extras["year"].records["month_reference"], "month_report"
+        )
 
     async def test_timeout_and_extra_device_mismatch(self):
         week = {"code": 0, "data": {"this_week_statistics": 6.6}}
