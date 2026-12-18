@@ -365,6 +365,31 @@ def parse_report(
                 "needs_confirmation", values, code="0", shape=shape, week_raw=week_raw
             )
         if scale is not None:
+            if period in ("week", "month"):
+                for prefix, suffix in (("this_", period), ("last_", "last_" + period)):
+                    label = prefix + period
+                    if (
+                        n := _number(payload.get(label + "_doorOpenCount"))
+                    ) is not None and n.is_integer():
+                        values["door_open_count_" + suffix] = int(n)
+                    if (
+                        duration := _number(payload.get(label + "_doorOpenTime"))
+                    ) is not None:
+                        values["raw_door_time_" + suffix] = duration
+                        if (
+                            period == "week"
+                            and door_unit in DOOR_SECONDS
+                            and math.isfinite(duration * DOOR_SECONDS[door_unit])
+                        ):
+                            values["door_open_duration_" + suffix] = round(
+                                duration * DOOR_SECONDS[door_unit], 3
+                            )
+                if (
+                    period == "month"
+                    and (prior := _number(payload.get("last_month_statistics")))
+                    is not None
+                ):
+                    values["energy_last_month"] = prior / scale
             if current is not None:
                 key = f"energy_{period}"
                 if key in values and not math.isclose(values[key], current / scale):
@@ -420,7 +445,10 @@ def parse_report(
             values = {
                 k: v
                 for k, v in values.items()
-                if k == key or (k.endswith("_today") and period == "month")
+                if k == key
+                or (
+                    period == "month" and k.endswith(("_today", "_yesterday", "_month"))
+                )
             }
 
     if not any(k.startswith("energy_") for k in values):

@@ -161,8 +161,15 @@ def read_records(payload, period, today, scale, appliance_id, door_seconds, mont
         info["status"] = "no_today"
         return values, info
     row = indexed[today]
-    if (count := number(row.get("doorOpenCount"))) is not None and count.is_integer():
-        values["door_open_count_today"] = int(count)
+    yesterday = today - timedelta(days=1)
+    for when, suffix in ((today, "today"), (yesterday, "yesterday")):
+        sample = indexed.get(when, {})
+        if (seconds_raw := number(sample.get("doorOpenTime"))) is not None:
+            values["raw_door_time_" + suffix] = seconds_raw
+        if (
+            count := number(sample.get("doorOpenCount"))
+        ) is not None and count.is_integer():
+            values["door_open_count_" + suffix] = int(count)
     # Support both Sunday and Monday week starts without inferring array order.
     lengths = (
         [today.day]
@@ -185,6 +192,10 @@ def read_records(payload, period, today, scale, appliance_id, door_seconds, mont
         return values, info
     divisor = scales.pop()
     values["energy_today"] = round(number(row["statistics"]) / divisor, 6)
+    if any(len(selected) > 1 for _, selected in candidates):
+        values["energy_yesterday"] = round(
+            number(indexed[yesterday]["statistics"]) / divisor, 6
+        )
     info.update(status="validated", divisor=divisor)
     # A daily duration may use different units from the weekly summary.
     duration = number(payload.get(f"this_{period}_doorOpenTime"))
@@ -201,4 +212,8 @@ def read_records(payload, period, today, scale, appliance_id, door_seconds, mont
             seconds = times[0] * door_seconds
             if math.isfinite(seconds):
                 values["door_open_duration_today"] = round(seconds, 3)
+            if len(times) > 1 and math.isfinite(times[1] * door_seconds):
+                values["door_open_duration_yesterday"] = round(
+                    times[1] * door_seconds, 3
+                )
     return values, info

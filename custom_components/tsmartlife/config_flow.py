@@ -14,6 +14,7 @@ from .const import (
     CONF_APPLIANCE,
     CONF_DOOR_UNIT,
     CONF_EXTENDED,
+    CONF_LAN,
     CONF_MODEL,
     CONF_REPORT,
     CONF_WEEK_DIVISOR,
@@ -135,9 +136,18 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
 
     async def async_step_init(self, user_input=None):
         entry = self.config_entry
-        if not entry.data[CONF_REPORT] or REPORT_TYPES.get(entry.data[CONF_MODEL]) != 1:
-            return self.async_abort(reason="no_week_report")
         options = dict(entry.options)
+        if not entry.data[CONF_REPORT] or REPORT_TYPES.get(entry.data[CONF_MODEL]) != 1:
+            if user_input is not None:
+                return self.async_create_entry(
+                    data={**options, CONF_LAN: user_input[CONF_LAN]}
+                )
+            return self.async_show_form(
+                step_id="sources",
+                data_schema=vol.Schema(
+                    {vol.Required(CONF_LAN, default=options.get(CONF_LAN, False)): bool}
+                ),
+            )
         coordinator = getattr(entry, "runtime_data", None)
         raw = {}
         if coordinator and coordinator.last_update_success and coordinator.data:
@@ -163,6 +173,10 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
             options[CONF_EXTENDED] = user_input.get(
                 CONF_EXTENDED, options.get(CONF_EXTENDED, True)
             )
+            if user_input.get(CONF_LAN, options.get(CONF_LAN, False)):
+                options[CONF_LAN] = True
+            else:
+                options.pop(CONF_LAN, None)
             if not errors:
                 return self.async_create_entry(data=options)
         return self.async_show_form(
@@ -173,6 +187,7 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
                     vol.Optional("clear_week", default=False): bool,
                     vol.Optional("door_delta_minutes"): selector.TextSelector(),
                     vol.Optional("clear_door", default=False): bool,
+                    vol.Required(CONF_LAN, default=options.get(CONF_LAN, False)): bool,
                     vol.Required(
                         CONF_EXTENDED, default=options.get(CONF_EXTENDED, True)
                     ): bool,
@@ -186,3 +201,6 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
             },
             errors=errors,
         )
+
+    async def async_step_sources(self, user_input=None):
+        return await self.async_step_init(user_input)

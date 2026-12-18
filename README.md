@@ -1,10 +1,26 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.9 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên, midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Tích hợp chỉ đọc và cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.10 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên và tài khoản TSmartLife đã liên kết tủ. Home Assistant cài thư viện Python `midea-lan==2026.12.0` cho phần giao tiếp cloud. Có thể chạy độc lập hoặc song song với tích hợp Midea AC LAN.
 
-## Nâng cấp từ 0.1.8
+## Nâng cấp từ 0.1.9
 
-Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant. Giữ cấu hình tài khoản và các cảm biến hiện có. Bật báo cáo tháng và năm trong **Configure** nếu bạn từng tắt. Mở thiết bị để đối chiếu **Energy today**, **Energy this month** và **Energy this year** với ứng dụng. Không cần chạy **Analyze energy plugin** để nhận báo cáo.
+Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant. Giữ nguyên tài khoản và các cảm biến hiện có. Mở **Settings → Devices & services → Toshiba TSmartLife → Configure**. **Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái** mặc định tắt, kể cả khi nâng cấp. Để so sánh hai tích hợp, giữ tùy chọn này tắt. Nhiệt độ từng lấy từ LAN có thể chuyển thành **Unavailable** nếu cloud chưa có dữ liệu. Việc này không ảnh hưởng đến thiết bị Midea AC LAN.
+
+## Kiểm tra nguồn dữ liệu trên 310A0792
+
+- **Cloud status coverage** cho biết mức độ đầy đủ của ba nhiệt độ thực tế, ba nhiệt độ đặt và ba trạng thái cửa. **All 9 core fields** nghĩa là cloud đã trả đủ chín trường trong lượt đọc gần nhất. Xem `missing_core_fields` để biết trường còn thiếu. Các chế độ làm lạnh sâu, làm đông sâu và kỳ nghỉ được theo dõi riêng.
+- Xem `data_source` và `status_method` trên từng cảm biến trạng thái. `lua`, `transparent` và `compact` đều là truy vấn qua Internet bằng phiên đăng nhập TSmartLife. Khi bật dự phòng, chỉ những trường còn thiếu mới được lấy từ entity LAN có tên mặc định của cùng tủ. Khi đó `status_method` là `midea_ac_lan` và `data_source` ghi entity cụ thể.
+- Trong **Download diagnostics**, xem `data.cloud_status_queries` để biết mã phản hồi, trạng thái và các tên trường hợp lệ của từng truy vấn. `data.field_sources` ghi nguồn theo từng trường. `data.lan_fallback` cho biết có cho phép tham chiếu LAN hay không. **Cloud connection** chỉ phản ánh trạng thái trực tuyến theo danh sách thiết bị.
+- Trong **Settings → Devices & services → Entities**, lọc theo **Toshiba TSmartLife** và các entity đã tắt. Các chỉ báo tùy chọn như chế độ thông minh, độ ẩm, chế độ Flex và thời gian mở cửa gốc được tắt mặc định. Các trường phụ có tên bắt đầu bằng **CA ·** chỉ đăng ký khi cloud trả giá trị hợp lệ. Chúng dùng tên trường giao thức và giữ nguyên giá trị khi chưa rõ đơn vị. Không sử dụng các byte tiêu thụ thô để tính kWh. Tích hợp chỉ đọc các trường thiết bị đã biết, bỏ qua dữ liệu tài khoản, đồng hồ, thông tin thực phẩm và các trường lạ.
+- Trạng thái được lấy khoảng 5 phút một lần khi có phản hồi, giãn về 30 phút nếu không nhận được dữ liệu. Báo cáo điện được lấy khoảng 30 phút một lần và làm mới ở lượt đầu tiên sang ngày mới theo múi giờ HA. Truy vấn định kỳ có thể bỏ lỡ lần mở cửa ngắn. Nên giữ cảm biến LAN cho cảnh báo tức thời.
+
+### Phạm vi thử nghiệm
+
+Bản 0.1.9 đã đọc được báo cáo điện và số lần mở cửa trên một tủ 310A0792. Truy vấn trạng thái cũ trả mã `9999`. Bản 0.1.10 thử truy vấn chỉ đọc `/v1/device/status/lua/get` với `command.query`, sau đó bổ sung các trường còn thiếu từ phản hồi CA 03/00 qua `/v1/appliance/transparent/send`. Nếu truy vấn CA trả mã `9999`, tích hợp thử lại với bộ tham số rút gọn. Các đường đọc mới cần đối chiếu với tủ thật. Không cài đặt hay chạy mã Lua tải về.
+
+Tham khảo [cách đọc trạng thái MSmartHome](https://github.com/sususweet/midea_auto_cloud/blob/master/custom_components/midea_auto_cloud/core/cloud.py), [tên trường của giao thức CA](https://github.com/wuwentao/midea-lua/blob/main/lua/0xCA/T_0000_CA_21.lua) và [các entity LAN của tủ lạnh](https://github.com/wuwentao/midea_ac_lan/blob/main/doc/CA.md). Đây là các triển khai cộng đồng. Số trường trong giao thức không cho biết có bao nhiêu cảm biến trên từng model.
+
+## Báo cáo điện và mở cửa
 
 Trên 310A0792, yêu cầu tới `/bx/v1/api/plugin/getEnergyStatisticsRep` với `applianceId` dạng chuỗi và số nguyên `type: 1` đã trả thống kê tuần. Yêu cầu bỏ trường `week`. Tổng tuần khớp kWh trong ứng dụng trên thiết bị đã thử. Số chia mặc định là 1, cấu hình đã lưu từ 0.1.7 được giữ nguyên. Chưa kiểm chứng số liệu bằng công tơ độc lập.
 
@@ -18,8 +34,11 @@ Trên 310A0792, yêu cầu tới `/bx/v1/api/plugin/getEnergyStatisticsRep` vớ
 | Energy today | Tìm `reportDate` đúng ngày địa phương của Home Assistant trong `dailyRecord` của tuần hoặc tháng. Kiểm tra tổng từ đầu kỳ để xác định số chia cho `statistics`. Nếu hai báo cáo cho kết quả khác nhau, chờ lần đồng bộ tiếp theo. |
 | Energy this year | Với `type: 3` có `yearRecord`, kiểm tra đủ từng tháng từ tháng 1 đến tháng hiện tại, mỗi tháng đúng một lần. Dùng `this_month_statistics` để kiểm tra đơn vị rồi cộng các tháng. |
 | Door openings today | Lấy `doorOpenCount` đúng ngày. Thời gian mở cửa trong ngày còn cần đơn vị tuần đã xác nhận và tổng thời gian khớp. |
+| Energy yesterday / last month | Lấy ngày liền trước khi nằm trong kỳ đã xác thực và tổng tháng trước từ báo cáo tháng. |
+| Door openings | Số lượt mở hôm nay, hôm qua, tuần này, tuần trước, tháng này và tháng trước khi có dữ liệu. |
+| Raw door time | Số liệu gốc theo từng kỳ, chưa gán đơn vị. Chỉ quy đổi ngày và tuần sang giây sau khi xác nhận hệ số và kiểm tra tính nhất quán. |
 
-Tổng tuần và tháng đã khớp với ứng dụng trên một tủ 310A0792. Phần đọc ngày và năm mới được thử với bản ghi mô phỏng theo cấu trúc phản hồi của tủ. Nếu thiếu dữ liệu hoặc không xác định được đơn vị, cảm biến tương ứng sẽ hiện **Unavailable**. Chỉ chọn một nguồn điện năng cho cùng một tủ trên Energy Dashboard để tránh tính trùng với Powercalc hoặc các kỳ khác.
+Số kWh ngày, tuần, tháng và năm đã khớp với ứng dụng trên một tủ 310A0792. TSmartLife không nêu phương pháp đo trong báo cáo này. Thuộc tính `measurement_method` giữ giá trị `unknown`. Nếu thiếu dữ liệu hoặc không xác định được đơn vị, cảm biến tương ứng sẽ hiện **Unavailable**. Chỉ chọn một nguồn điện năng cho cùng một tủ trên Energy Dashboard để tránh tính trùng với Powercalc hoặc các kỳ khác.
 
 ## Cấu hình báo cáo trên 310A0792
 
@@ -37,7 +56,7 @@ Nút dùng tài khoản đã đăng nhập để tra gói plugin theo mã model 
 
 `candidates` là các tên cần xác minh, `no_matches` là chưa tìm thấy tên hữu ích, `no_plugin` là dịch vụ chưa trả gói, `untrusted_download` là liên kết nằm ngoài phạm vi cho phép, `unreadable_archive` là tệp không đọc được. Nếu phân tích thất bại, gửi riêng phần `plugin_analysis` để chẩn đoán.
 
-Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` với mã `9999`. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng.
+Danh sách `status_symbols` chỉ cho biết tên trường xuất hiện trong plugin. Đối chiếu `cloud_status_queries` để biết trường cloud thực sự trả về. Không cần chạy **Analyze energy plugin** để đồng bộ cảm biến.
 
 ### Chẩn đoán
 
@@ -56,7 +75,7 @@ Xem các trường sau trong `data` của tệp chẩn đoán.
 1. Thêm `https://github.com/binhtph/ha-tsmartlife` vào **HACS → Custom repositories**, chọn **Integration**, tải Toshiba TSmartLife. Hoặc chép thư mục `custom_components/tsmartlife` vào `/config/custom_components/` để có tệp `/config/custom_components/tsmartlife/manifest.json`.
 2. Khởi động lại Home Assistant. Vào **Settings → Devices & services → Add integration → Toshiba TSmartLife**.
 3. Nhập thông tin TSmartLife trong giao diện Home Assistant. HA lưu tài khoản và mật khẩu trong config entry để gia hạn phiên. Bảo vệ bản sao lưu và chỉ chia sẻ dữ liệu chẩn đoán đã kiểm tra.
-4. Chọn tủ và bật **Thử đọc thống kê điện năng từ cloud**. Nếu bỏ chọn, tích hợp chỉ theo dõi trạng thái kết nối và thử đọc nhiệt độ ba ngăn bằng truy vấn CA 03/00.
+4. Chọn tủ và bật **Thử đọc thống kê điện năng từ cloud**. Nếu bỏ chọn, tích hợp vẫn truy vấn trạng thái tủ.
 
 ## Đối chiếu báo cáo
 

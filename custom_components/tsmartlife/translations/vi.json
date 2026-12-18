@@ -33,14 +33,21 @@
   "options": {
     "step": {
       "init": {
-        "title": "Báo cáo điện năng và mở cửa",
-        "description": "Số gốc tuần này **{current}**, tuần trước **{previous}**. Số chia **{divisor}**. Đơn vị thời gian gốc **{door_unit}**.\n\nGiữ trống ô kWh nếu số tuần đã đúng. Để tính thời gian mở cửa, nhập độ chênh lệch số phút giữa hai tuần trong TSmartLife → Tuần → Xu hướng. Nhập số dương, dù tăng hay giảm. Chỉ lưu hệ số và đơn vị.",
+        "title": "Nguồn dữ liệu và báo cáo",
+        "description": "Số gốc tuần này **{current}**, tuần trước **{previous}**. Số chia **{divisor}**. Đơn vị thời gian gốc **{door_unit}**.\n\nGiữ trống ô kWh nếu số tuần đã đúng. Để tính thời gian mở cửa, nhập độ chênh lệch số phút giữa hai tuần trong TSmartLife → Tuần → Xu hướng. Nhập số dương, dù tăng hay giảm. Tắt dự phòng LAN để chỉ nhận dữ liệu từ cloud.",
         "data": {
           "app_week_kwh": "Lũy kế tuần này trên TSmartLife (kWh, tùy chọn)",
           "clear_week": "Đặt lại số chia điện năng về 1",
           "door_delta_minutes": "Chênh lệch thời gian mở cửa giữa hai tuần (phút, tùy chọn)",
           "clear_door": "Xóa đơn vị thời gian mở cửa đã xác nhận",
-          "extended_reports": "Thử đọc thêm báo cáo tháng và năm"
+          "extended_reports": "Thử đọc thêm báo cáo tháng và năm",
+          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái"
+        }
+      },
+      "sources": {
+        "title": "Nguồn dữ liệu",
+        "data": {
+          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái"
         }
       }
     },
@@ -61,6 +68,36 @@
     "binary_sensor": {
       "online": {
         "name": "Kết nối cloud"
+      },
+      "refrigerator_door": {
+        "name": "Cửa ngăn mát"
+      },
+      "freezer_door": {
+        "name": "Cửa ngăn đông"
+      },
+      "flex_zone_door": {
+        "name": "Cửa ngăn Flex"
+      },
+      "storage_mode": {
+        "name": "Làm lạnh sâu"
+      },
+      "freezing_mode": {
+        "name": "Làm đông sâu"
+      },
+      "holiday_mode": {
+        "name": "Chế độ kỳ nghỉ"
+      },
+      "smart_mode": {
+        "name": "Chế độ thông minh"
+      },
+      "energy_saving_mode": {
+        "name": "Chế độ tiết kiệm điện"
+      },
+      "microcrystal_fresh": {
+        "name": "Bảo quản vi tinh thể"
+      },
+      "electronic_smell": {
+        "name": "Khử mùi"
       }
     },
     "sensor": {
@@ -112,6 +149,72 @@
       },
       "door_open_duration_week": {
         "name": "Thời gian mở cửa tuần này"
+      },
+      "refrigerator_setting_temp": {
+        "name": "Nhiệt độ đặt ngăn mát"
+      },
+      "freezer_setting_temp": {
+        "name": "Nhiệt độ đặt ngăn đông"
+      },
+      "flex_zone_setting_temp": {
+        "name": "Nhiệt độ đặt ngăn Flex"
+      },
+      "humidity": {
+        "name": "Mức độ ẩm"
+      },
+      "variable_mode": {
+        "name": "Chế độ ngăn Flex"
+      },
+      "cloud_status": {
+        "name": "Dữ liệu trạng thái từ cloud",
+        "state": {
+          "complete": "Đủ 9 trường chính",
+          "partial": "Thiếu một số trường",
+          "no_data": "Chưa có dữ liệu trạng thái",
+          "offline": "Ngoại tuyến"
+        }
+      },
+      "raw_door_time_today": {
+        "name": "Thời gian mở cửa gốc hôm nay"
+      },
+      "energy_yesterday": {
+        "name": "Điện năng hôm qua"
+      },
+      "door_open_count_yesterday": {
+        "name": "Số lần mở cửa hôm qua"
+      },
+      "door_open_duration_yesterday": {
+        "name": "Thời gian mở cửa hôm qua"
+      },
+      "raw_door_time_yesterday": {
+        "name": "Thời gian mở cửa gốc hôm qua"
+      },
+      "raw_door_time_week": {
+        "name": "Thời gian mở cửa gốc tuần này"
+      },
+      "door_open_count_last_week": {
+        "name": "Số lần mở cửa tuần trước"
+      },
+      "door_open_duration_last_week": {
+        "name": "Thời gian mở cửa tuần trước"
+      },
+      "raw_door_time_last_week": {
+        "name": "Thời gian mở cửa gốc tuần trước"
+      },
+      "door_open_count_month": {
+        "name": "Số lần mở cửa tháng này"
+      },
+      "raw_door_time_month": {
+        "name": "Thời gian mở cửa gốc tháng này"
+      },
+      "energy_last_month": {
+        "name": "Điện năng tháng trước"
+      },
+      "door_open_count_last_month": {
+        "name": "Số lần mở cửa tháng trước"
+      },
+      "raw_door_time_last_month": {
+        "name": "Thời gian mở cửa gốc tháng trước"
       }
     }
   }

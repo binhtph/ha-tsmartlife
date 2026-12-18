@@ -1,6 +1,5 @@
 """Refrigerator readings and cloud response status."""
 
-import math
 from typing import ClassVar
 
 from homeassistant.components.sensor import (
@@ -14,19 +13,25 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_state_change_event
 
-from .const import CONF_APPLIANCE, CONF_MODEL, CONF_REPORT, PERIODS, REPORT_STATES
-from .entity import RefrigeratorEntity
+from .const import CONF_MODEL, CONF_REPORT, PERIODS, REPORT_MORE, REPORT_STATES
+from .entity import (
+    LiveEntity,
+    RefrigeratorEntity,
+    TelemetryEntity,
+    live_reading,
+    watch_telemetry,
+)
 from .report import REPORT_TYPES
+from .status import ACTUAL, CORE, EXTRA, SETTINGS
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [
-        Reading(entry, f"{zone}_actual_temp")
-        for zone in ("refrigerator", "flex_zone", "freezer")
-    ]
+    entities = [LiveSensor(entry, key) for key in ACTUAL]
+    if entry.data[CONF_MODEL] == "310A0792":
+        entities.extend(LiveSensor(entry, key) for key in SETTINGS + EXTRA)
+        entities.append(CloudStatus(entry, "cloud_status"))
+        watch_telemetry(entry, async_add_entities, OptionalSensor)
     entities.append(ReportStatus(entry, "report_status"))
     if entry.data[CONF_REPORT]:
         entities.extend(Reading(entry, f"energy_{period}") for period in PERIODS)
@@ -37,11 +42,60 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 Reading(entry, key)
                 for key in (
                     "energy_last_week",
+                    *REPORT_MORE,
                     "door_open_count_week",
                     "door_open_duration_week",
                 )
             )
     async_add_entities(entities)
+
+
+class OptionalSensor(TelemetryEntity, SensorEntity):
+    @property
+    def native_value(self):
+        return live_reading(self.coordinator, self.key)[0]
+
+
+class LiveSensor(LiveEntity, SensorEntity):
+    def __init__(self, entry, key):
+        super().__init__(entry, key)
+        if key in ACTUAL + SETTINGS:
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        else:
+            self._attr_entity_registry_enabled_default = False
+
+    @property
+    def native_value(self):
+        return live_reading(self.coordinator, self.key)[0]
+
+
+class CloudStatus(RefrigeratorEntity, SensorEntity):
+    """Assess the nine core fields independently of LAN availability."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options: ClassVar[list[str]] = ["complete", "partial", "no_data", "offline"]
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self):
+        snap = self.coordinator.data
+        if not snap.online:
+            return "offline"
+        if CORE <= snap.live.values.keys():
+            return "complete"
+        return "partial" if snap.live.values else "no_data"
+
+    @property
+    def extra_state_attributes(self):
+        live = self.coordinator.data.live
+        return {
+            "cloud_fields": sorted(live.values),
+            "missing_core_fields": sorted(CORE - live.values.keys()),
+            "cloud_queries": live.queries,
+            "lan_fallback": self.coordinator.lan_fallback,
+        }
 
 
 class Reading(RefrigeratorEntity, SensorEntity):
@@ -50,73 +104,40 @@ class Reading(RefrigeratorEntity, SensorEntity):
     def __init__(self, entry, key: str):
         super().__init__(entry, key)
         self.key = key
-        self.lan_id = None
         if key.startswith("energy_"):
             self._attr_device_class = SensorDeviceClass.ENERGY
             self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-            if key != "energy_last_week":
+            if key in ("energy_today", "energy_week", "energy_month", "energy_year"):
                 self._attr_state_class = SensorStateClass.TOTAL_INCREASING
-        elif key.endswith("_temp"):
-            self.lan_id = f"sensor.{entry.data[CONF_APPLIANCE]}_{key}"
-            self._attr_device_class = SensorDeviceClass.TEMPERATURE
-            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-            self._attr_state_class = SensorStateClass.MEASUREMENT
         elif key.startswith("door_open_duration_"):
             self._attr_device_class = SensorDeviceClass.DURATION
             self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
-        elif key == "door_open_count_week":
+        elif key.startswith("raw_door_time_"):
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+            self._attr_entity_registry_enabled_default = False
+        elif key.startswith("door_open_count_"):
             self._attr_icon = "mdi:door-open"
-
-    async def async_added_to_hass(self):
-        await super().async_added_to_hass()
-        if self.lan_id:
-            self.async_on_remove(
-                async_track_state_change_event(
-                    self.hass, [self.lan_id], self._lan_changed
-                )
-            )
-
-    @callback
-    def _lan_changed(self, event):
-        self.async_write_ha_state()
-
-    def _temperature(self):
-        if self.coordinator.last_update_success:
-            value = self.coordinator.data.temperatures.get(self.key)
-            if value is not None:
-                return value, "tsmartlife_cloud"
-        state = self.hass.states.get(self.lan_id)
-        if state is None or state.attributes.get("restored"):
-            return None, None
-        try:
-            value = float(state.state)
-        except (ValueError, TypeError):
-            return None, None
-        unit = state.attributes.get("unit_of_measurement")
-        if unit == "°F":
-            value = (value - 32) / 1.8
-        elif unit != "°C":
-            return None, None
-        if not math.isfinite(value) or not -40 <= value <= 50:
-            return None, None
-        return value, self.lan_id
 
     @property
     def extra_state_attributes(self):
-        if self.lan_id:
-            return {"temperature_source": self._temperature()[1]}
-        return None
+        attrs = {"data_source": "tsmartlife_cloud"}
+        if self.key.startswith("energy_"):
+            attrs["measurement_method"] = "unknown"
+            year = self.coordinator.data.report.extras.get("year")
+            if (
+                self.key == "energy_year"
+                and year
+                and year.records.get("status") == "validated"
+            ):
+                attrs["aggregation"] = "sum_of_months"
+        return attrs
 
     @property
     def available(self):
-        if self.lan_id:
-            return self.native_value is not None
         return super().available and self.native_value is not None
 
     @property
     def native_value(self):
-        if self.lan_id:
-            return self._temperature()[0]
         return self.coordinator.data.report.values.get(self.key)
 
 

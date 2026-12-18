@@ -1,6 +1,7 @@
 """Toshiba TSmartLife cloud integration."""
 
 import logging
+import time
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,6 +18,8 @@ from .const import (
     CONF_APPLIANCE,
     CONF_DOOR_UNIT,
     CONF_EXTENDED,
+    CONF_LAN,
+    CONF_MODEL,
     CONF_REPORT,
     CONF_WEEK_DIVISOR,
     DEFAULT_WEEK_DIVISOR,
@@ -40,7 +43,7 @@ def make_client(hass: HomeAssistant, credentials) -> Client:
 
 
 class Coordinator(DataUpdateCoordinator[Snapshot]):
-    """Poll the account and the selected refrigerator every 30 minutes."""
+    """Poll live status independently of the slower energy report schedule."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: Client):
         super().__init__(
@@ -56,15 +59,38 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
         )
         self.client.door_unit = entry.options.get(CONF_DOOR_UNIT)
         self.client.extended = entry.options.get(CONF_EXTENDED, True)
+        self.lan_fallback = entry.options.get(CONF_LAN, False)
+        self._target = entry.data[CONF_MODEL] == "310A0792"
         self.plugin_analysis = {"status": "not_requested"}
         self.appliance_id = entry.data[CONF_APPLIANCE]
         self.enable_report = entry.data[CONF_REPORT]
+        self._report_day = None
+        self._next_report = 0.0
 
     async def _async_update_data(self) -> Snapshot:
         try:
-            return await self.client.read(
-                self.appliance_id, self.enable_report, today=dt_util.now().date()
+            today = dt_util.now().date()
+            previous = None
+            if (
+                self.data
+                and self.last_update_success
+                and self._report_day == today
+                and time.monotonic() < self._next_report
+            ):
+                previous = self.data.report
+            snapshot = await self.client.read(
+                self.appliance_id,
+                self.enable_report,
+                today=today,
+                previous_report=previous,
             )
+            if previous is None:
+                self._next_report = time.monotonic() + 30 * 60
+                self._report_day = today
+            # Slow down if the new API cannot return any status on this account.
+            fast = bool(snapshot.live.values) and self._target
+            self.update_interval = timedelta(minutes=5 if fast else 30)
+            return snapshot
         except LoginError:
             raise ConfigEntryAuthFailed("TSmartLife sign-in rejected") from None
         except CloudUnavailable:

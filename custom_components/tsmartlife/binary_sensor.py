@@ -6,11 +6,44 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 
-from .entity import RefrigeratorEntity
+from .const import CONF_MODEL
+from .entity import (
+    LiveEntity,
+    RefrigeratorEntity,
+    TelemetryEntity,
+    live_reading,
+    watch_telemetry,
+)
+from .status import DOORS, FEATURES, MODES
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([CloudOnline(entry, "online")])
+    entities = [CloudOnline(entry, "online")]
+    if entry.data[CONF_MODEL] == "310A0792":
+        entities.extend(Indicator(entry, key) for key in DOORS + MODES + FEATURES)
+        watch_telemetry(entry, async_add_entities, OptionalFlag, binary=True)
+    async_add_entities(entities)
+
+
+class OptionalFlag(TelemetryEntity, BinarySensorEntity):
+    @property
+    def is_on(self):
+        return live_reading(self.coordinator, self.key)[0]
+
+
+class Indicator(LiveEntity, BinarySensorEntity):
+    """Read-only door and mode indications. These entities never send SET."""
+
+    def __init__(self, entry, key):
+        super().__init__(entry, key)
+        if key in DOORS:
+            self._attr_device_class = BinarySensorDeviceClass.DOOR
+        elif key in FEATURES or key in ("smart_mode", "energy_saving_mode"):
+            self._attr_entity_registry_enabled_default = False
+
+    @property
+    def is_on(self):
+        return live_reading(self.coordinator, self.key)[0]
 
 
 class CloudOnline(RefrigeratorEntity, BinarySensorEntity):

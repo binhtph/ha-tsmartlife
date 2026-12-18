@@ -12,6 +12,22 @@ from yarl import URL
 
 from .client import API_ERRORS, Client, CloudUnavailable, LoginError
 from .period import call_argument, period_hints
+from .status import LUA_KEYS
+from .telemetry import FLAGS, SCALARS
+
+STATUS_WORDS = (
+    set(LUA_KEYS)
+    | FLAGS
+    | SCALARS
+    | {
+        "luaQuery",
+        "getDeviceStatus",
+        "getApplianceStatus",
+        "doorOpenTime",
+        "doorOpenCount",
+    }
+)
+SYMBOL = re.compile(r"\b[a-zA-Z_][a-zA-Z_0-9]{2,56}\b")
 
 MAX_ARCHIVE = 24 * 1024 * 1024
 MAX_TEXT = 48 * 1024 * 1024
@@ -166,6 +182,7 @@ def _report_objects(text, match, objects, expressions):
 
 @dataclass
 class _ReportHints:
+    status_fields: set = field(default_factory=set)
     references: set = field(default_factory=set)
     objects: set = field(default_factory=set)
     expressions: list = field(default_factory=list)
@@ -202,6 +219,10 @@ def _report_references(text, hints):
 
 
 def _inspect(text, paths, fields, hints):
+    if text:
+        hints.status_fields.update(
+            m[0] for m in SYMBOL.finditer(text) if m[0] in STATUS_WORDS
+        )
     text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\"", '"')
     if not ENERGY.search(text):
         return
@@ -287,6 +308,7 @@ def inspect_plugin(blob: bytes) -> dict:
             for p in sorted(paths, key=lambda p: (not bool(ENERGY.search(p)), p))
         ],
         "energy_names": sorted(fields),
+        "status_symbols": sorted(hints.status_fields),
         "report_expressions": hints.expressions,
         "report_calls": [
             {"symbol": key, "first_argument": value}

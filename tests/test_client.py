@@ -30,9 +30,21 @@ from tsmartlife_client_test.report import (
     match_week_divisor,
     parse_report,
 )
+from tsmartlife_client_test.status import CORE, parse_ca, parse_lua, valid_value
 
 
 class PluginTest(unittest.IsolatedAsyncioTestCase):
+    def test_status_symbols_are_not_active_measurements(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "fields.js",
+                'luaQuery({storage_door_state:"on", private_token:"NEVER_EXPORT"})',
+            )
+        result = inspect_plugin(content.getvalue())
+        self.assertEqual(result["status_symbols"], ["luaQuery", "storage_door_state"])
+        self.assertNotIn("NEVER_EXPORT", str(result))
+
     async def test_analysis(self):
         content = io.BytesIO()
         with zipfile.ZipFile(content, "w") as archive:
@@ -258,6 +270,89 @@ def ca_frame():
 
 
 class Reports(unittest.TestCase):
+    def test_ca_live_frame(self):
+        frame = bytearray(ca_frame())
+        frame[11:14] = bytes((0x12, 0x57, 21))
+        frame[25] = 0x11
+        frame[-1] = (-sum(frame[1:-1])) & 255
+        values = parse_ca(frame)
+        self.assertTrue(CORE.issubset(values))
+        self.assertTrue(values["refrigerator_door"])
+        self.assertTrue(values["flex_zone_door"])
+        self.assertFalse(values["freezer_door"])
+        self.assertEqual(values["flex_zone_setting_temp"], 2)
+        self.assertEqual(values["freezer_setting_temp"], -17)
+        self.assertTrue(values["freezing_mode"])
+        self.assertTrue(values["holiday_mode"])
+        self.assertTrue(values["ca_storage_power"])
+        self.assertEqual(values["ca_power_consumption_low"], 0)
+        self.assertNotIn("energy_today", values)
+        self.assertEqual(parse_ca(frame[:-1]), {})
+
+    def test_lua_strict_status_and_privacy(self):
+        raw = {
+            "freezing_real_temperature": "-18",
+            "refrigeration_real_temperature": "0",
+            "storage_temperature": "nan",
+            "flexzone_door_state": "off",
+            "storage_door_state": "on",
+            "freezer_door_state": "unknown",
+            "intelligent_mode": "off",
+            "variable_mode": "zero_fresh_mode",
+            "humidity": "high",
+            "freezing_sensor_error": "no",
+            "storage_power": "on",
+            "filter_element_use_percentage": "75",
+            "secret": "NEVER_EXPORT",
+            "accessToken": "PRIVATE",
+        }
+        values, info = parse_lua(
+            {"applianceCode": "123", "status": json.dumps(raw)}, 123
+        )
+        self.assertEqual(values["refrigerator_actual_temp"], 0)
+        self.assertFalse(values["flex_zone_door"])
+        self.assertNotIn("freezer_door", values)
+        self.assertNotIn("refrigerator_setting_temp", values)
+        self.assertFalse(values["ca_freezing_sensor_error"])
+        self.assertTrue(values["ca_storage_power"])
+        self.assertEqual(values["ca_filter_element_use_percentage"], 75)
+        self.assertEqual(values["variable_mode"], "zero_fresh")
+        self.assertNotIn("secret", str(info))
+        self.assertNotIn("NEVER_EXPORT", str(values))
+        self.assertEqual(parse_lua({"status": {**raw, "applianceId": 456}}, 123)[0], {})
+        self.assertEqual(parse_lua({"code": 9999, "data": raw}, 123)[0], {})
+        values, info = parse_lua({**raw, "freezer_actual_temp": -19}, 123)
+        self.assertNotIn("freezer_actual_temp", values)
+        self.assertEqual(valid_value("refrigerator_actual_temp", 41, "°F"), 5)
+        self.assertIsNone(valid_value("refrigerator_actual_temp", False))
+        self.assertEqual(
+            parse_lua({"storage_temperature": 7, "status": "x"}, 123)[0],
+            {"refrigerator_setting_temp": 7},
+        )
+
+    def test_month_report_and_unconfirmed_time(self):
+        r = parse_report(
+            {
+                "code": 0,
+                "data": {
+                    "this_month_statistics": 20.5,
+                    "last_month_statistics": 34.2,
+                    "this_month_doorOpenCount": 100,
+                    "last_month_doorOpenCount": 135,
+                    "this_month_doorOpenTime": 6.3,
+                    "last_month_doorOpenTime": 8.1,
+                },
+            },
+            123,
+            period="month",
+            week_divisor=1,
+        )
+        self.assertEqual(r.values["energy_last_month"], 34.2)
+        self.assertEqual(r.values["door_open_count_month"], 100)
+        self.assertEqual(r.values["door_open_count_last_month"], 135)
+        self.assertEqual(r.values["raw_door_time_last_month"], 8.1)
+        self.assertNotIn("door_open_duration_month", r.values)
+
     def test_daily_records_verify_scale_and_exact_date(self):
         for factor in (1, 10, 100, 1000):
             rows = [
@@ -328,7 +423,12 @@ class Reports(unittest.TestCase):
         )
         self.assertEqual(
             result.values,
-            {"energy_month": 1, "energy_today": 0, "door_open_count_today": 0},
+            {
+                "energy_month": 1,
+                "energy_today": 0,
+                "energy_yesterday": 1,
+                "door_open_count_today": 0,
+            },
         )
 
     def test_year_record_no_double_count(self):
@@ -433,6 +533,9 @@ class Reports(unittest.TestCase):
                     "energy_week": 6.4,
                     "energy_last_week": 8.7,
                     "door_open_count_week": 15,
+                    "door_open_count_last_week": 19,
+                    "raw_door_time_week": 1.1,
+                    "raw_door_time_last_week": 3.7,
                 },
             )
             self.assertEqual(result.status, "available")
@@ -449,7 +552,16 @@ class Reports(unittest.TestCase):
             "last_week_doorOpenTime": 276,
         }
         report = parse_report({"code": 0, "data": data}, 123, week_divisor=1)
-        self.assertEqual(report.values, {"energy_week": 6.6, "door_open_count_week": 0})
+        self.assertEqual(
+            report.values,
+            {
+                "energy_week": 6.6,
+                "door_open_count_week": 0,
+                "raw_door_time_week": 120,
+                "raw_door_time_last_week": 276,
+            },
+        )
+        self.assertNotIn("door_open_duration_week", report.values)
         self.assertEqual(match_door_unit(report.week_raw, "2,6"), "s")
         self.assertEqual(match_door_unit(report.week_raw, "156"), "min")
         for val in (None, 0, "nan", 1.2):
@@ -658,7 +770,101 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
             456: {"type": 172, "model": "AC", "online": True},
         }
         self.cloud.send_transparent.return_value = ca_frame()
+        self.cloud._make_general_data.return_value = {
+            "appId": "test",
+            "clientType": "1",
+            "format": "2",
+            "deviceId": "device",
+            "platformId": "1",
+        }
+        self.cloud._api_request.return_value = None
         self.client = Client(self.cloud)
+
+    async def test_cloud_lua_without_lan_and_partial_response(self):
+        self.cloud.last_api_code = 0
+        full = {
+            "freezing_real_temperature": -15,
+            "left_variable_real_temperature": 0,
+            "refrigeration_real_temperature": 4,
+            "storage_temperature": 6,
+            "freezing_temperature": -17,
+            "left_flexzone_temperature": 1,
+            "storage_door_state": "on",
+            "freezer_door_state": "off",
+            "flexzone_door_state": "off",
+        }
+        self.cloud._api_request.return_value = {"status": full}
+        data = await self.client.read(123, False)
+        self.assertEqual(data.live.values["freezer_actual_temp"], -15)
+        self.assertEqual(set(data.live.sources.values()), {"lua"})
+        self.cloud.send_transparent.assert_not_awaited()
+        req = self.cloud._api_request.await_args.kwargs
+        self.assertEqual(req["endpoint"], "/v1/device/status/lua/get")
+        self.assertEqual(req["data"]["command"], {"query": {}})
+        self.assertEqual(req["data"]["applianceCode"], "123")
+        self.cloud._api_request.return_value = {
+            "status": {"freezing_real_temperature": -16}
+        }
+        data = await self.client.read(123, False)
+        self.assertEqual(data.live.values["freezer_actual_temp"], -16)
+        self.assertEqual(data.live.sources["refrigerator_actual_temp"], "transparent")
+        self.cloud._api_request.return_value = None
+        self.cloud.send_transparent.return_value = None
+        self.assertEqual((await self.client.read(123, False)).live.values, {})
+
+    async def test_9999_compact_fallback(self):
+        from midealan.cloud import bytes_to_dec_string
+
+        self.cloud._security = Mock()
+        self.cloud._security.aes_encrypt.return_value = b"opaque"
+        self.cloud._security.aes_decrypt.return_value = bytes_to_dec_string(
+            ca_frame()
+        ).decode()
+        self.cloud.last_api_code = 9999
+        self.cloud.send_transparent.return_value = None
+
+        async def get(endpoint, data):
+            if endpoint.endswith("/lua/get"):
+                self.cloud.last_api_code = 9999
+                return None
+            self.assertEqual(endpoint, "/v1/appliance/transparent/send")
+            self.assertNotIn("platformId", data)
+            self.assertEqual(data["applianceCode"], "123")
+            self.cloud.last_api_code = 0
+            return {"reply": "opaque"}
+
+        self.cloud._api_request.side_effect = get
+        for _ in range(2):
+            result = await self.client.read(123, False)
+            self.assertEqual(result.live.sources["freezer_actual_temp"], "compact")
+            self.assertEqual(result.live.queries["lua"]["code"], 9999)
+            self.assertNotIn("opaque", repr(result.live))
+        self.cloud.send_transparent.assert_awaited_once()
+
+    async def test_pinned_cloud_client_read_only(self):
+        session = Mock()
+        response = Mock()
+        response.read = AsyncMock(
+            return_value=b'{"code":0,"data":{"status":{"storage_door_state":"off","refrigeration_real_temperature":6}}}'
+        )
+        session.request = AsyncMock(return_value=response)
+        cloud = get_midea_cloud("TSmartLife", session, "sample@example.invalid", "fake")
+        cloud.set_access_token("test-session")
+        from tsmartlife_client_test.client import Fridge
+        from tsmartlife_client_test.status import Status
+
+        status = Status()
+        await Client(cloud)._lua(
+            Fridge(123, "test", "310A0792", True, "synthetic-serial", "0"), status
+        )
+        request = session.request.await_args
+        self.assertTrue(request.args[1].endswith("alias=/v1/device/status/lua/get"))
+        payload = json.loads(request.kwargs["data"])
+        self.assertNotIn("synthetic-serial", repr(payload))
+        self.assertEqual(payload["command"], {"query": {}})
+        self.assertEqual(
+            status.values, {"refrigerator_door": False, "refrigerator_actual_temp": 6}
+        )
 
     async def test_read(self):
         self.cloud.request_signed_proxy.return_value = {

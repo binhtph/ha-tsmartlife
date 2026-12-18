@@ -27,6 +27,8 @@ async def run(config_dir: str) -> None:
             1234: {"type": 202, "online": True, "model": "310A0792"}
         }
         cloud.send_transparent.return_value = None
+        cloud._make_general_data.return_value = {"appId": "test"}
+        cloud._api_request.return_value = None
         cloud.last_api_code = 1306
         cloud.request_signed_proxy.return_value = {
             "code": 0,
@@ -71,11 +73,55 @@ async def run(config_dir: str) -> None:
             source = "sensor.1234_freezer_actual_temp"
             hass.states.async_set(source, "-20", {"unit_of_measurement": "°C"})
             await hass.async_block_till_done()
-            assert float(hass.states.get(temp).state) == -20
-            assert hass.states.get(temp).attributes["temperature_source"] == source
+            assert hass.states.get(temp).state == "unavailable"
+            assert not entry.runtime_data.lan_fallback
+            cloud.last_api_code = 0
+            cloud._api_request.return_value = {
+                "status": {
+                    "freezing_real_temperature": "-18",
+                    "refrigeration_real_temperature": "6",
+                    "left_variable_real_temperature": "3",
+                    "storage_temperature": "7",
+                    "freezing_temperature": "-17",
+                    "left_flexzone_temperature": "2",
+                    "storage_door_state": "off",
+                    "flexzone_door_state": "off",
+                    "freezer_door_state": "on",
+                    "holiday_mode": "off",
+                    "fast_cold_minute": "15",
+                    "freezing_sensor_error": "no",
+                    "accessToken": "NEVER_EXPORT",
+                }
+            }
+            calls = cloud.request_signed_proxy.await_count
+            await entry.runtime_data.async_refresh()
+            await hass.async_block_till_done()
+            assert cloud.request_signed_proxy.await_count == calls
+            assert float(hass.states.get(temp).state) == -18
+            assert (
+                hass.states.get(temp).attributes["temperature_source"]
+                == "tsmartlife_cloud"
+            )
+            assert hass.states.get(temp).attributes["status_method"] == "lua"
+            for key, expected in (
+                ("freezer_door", "on"),
+                ("refrigerator_door", "off"),
+                ("holiday_mode", "off"),
+            ):
+                eid = registry.async_get_entity_id(
+                    "binary_sensor", "tsmartlife", "1234_" + key
+                )
+                assert hass.states.get(eid).state == expected
+            assert registry.async_get_entity_id(
+                "sensor", "tsmartlife", "1234_ca_fast_cold_minute"
+            )
+            assert registry.async_get_entity_id(
+                "binary_sensor", "tsmartlife", "1234_ca_freezing_sensor_error"
+            )
+            assert entry.runtime_data.update_interval.total_seconds() == 300
             hass.states.async_remove(source)
             await hass.async_block_till_done()
-            assert hass.states.get(temp).state == "unavailable"
+            assert float(hass.states.get(temp).state) == -18
             # Use synthetic records with the field layout seen on the 310A0792.
             reports = {
                 2: {
@@ -113,6 +159,7 @@ async def run(config_dir: str) -> None:
             cloud.request_signed_proxy.side_effect = lambda path, payload: reports[
                 payload["type"]
             ]
+            entry.runtime_data._next_report = 0
             with patch("custom_components.tsmartlife.dt_util") as local_clock:
                 local_clock.now.return_value.date.return_value = date(2026, 12, 18)
                 await entry.runtime_data.async_refresh()
@@ -136,6 +183,9 @@ async def run(config_dir: str) -> None:
             assert float(reading("energy_last_week").state) == 8.7
             assert "state_class" not in reading("energy_last_week").attributes
             assert float(reading("energy_month").state) == 20.5
+            assert reading("cloud_status").state == "complete"
+            assert float(reading("energy_yesterday").state) == 1.1
+            assert reading("energy_month").attributes["measurement_method"] == "unknown"
             assert float(reading("energy_year").state) == 407.8
             assert float(reading("energy_today").state) == 0.5
             assert int(reading("door_open_count_week").state) == 27
@@ -145,6 +195,8 @@ async def run(config_dir: str) -> None:
             )
 
             diag = await async_get_config_entry_diagnostics(hass, entry)
+            assert diag["field_sources"]["freezer_door"] == "lua"
+            assert "NEVER_EXPORT" not in str(diag)
             assert len(diag["weekly_fields"]) == 6
             assert "407.8" not in str(diag)
             assert diag["period_reports"]["month"]["status"] == "available"
@@ -162,12 +214,15 @@ async def run(config_dir: str) -> None:
                 form["flow_id"], {"app_week_kwh": "1.1", "extended_reports": True}
             )
             assert bad["errors"]["app_week_kwh"] == "week_mismatch"
+            cloud._api_request.return_value = None
+            cloud.last_api_code = 1306
             saved = await options.async_configure(
                 form["flow_id"],
                 {
                     "app_week_kwh": "6,6",
                     "door_delta_minutes": "2,6",
                     "extended_reports": False,
+                    "lan_fallback": True,
                 },
             )
             await hass.async_block_till_done()
@@ -176,7 +231,20 @@ async def run(config_dir: str) -> None:
                 "weekly_divisor": 1,
                 "door_time_unit": "s",
                 "extended_reports": False,
+                "lan_fallback": True,
             }
+            hass.states.async_set(source, "-20", {"unit_of_measurement": "°C"})
+            await hass.async_block_till_done()
+            assert float(hass.states.get(temp).state) == -20
+            assert hass.states.get(temp).attributes["temperature_source"] == source
+            cloud._api_request.return_value = {"freezing_real_temperature": "-17"}
+            cloud.last_api_code = 0
+            await entry.runtime_data.async_refresh()
+            assert float(hass.states.get(temp).state) == -17
+            cloud._api_request.return_value = None
+            cloud.last_api_code = 1306
+            await entry.runtime_data.async_refresh()
+            assert float(hass.states.get(temp).state) == -20
             assert float(hass.states.get(week).state) == 6.6
             assert float(reading("door_open_duration_week").state) == 120.0
             assert reading("energy_month").state == "unavailable"
@@ -185,10 +253,16 @@ async def run(config_dir: str) -> None:
             form = await options.async_init(entry.entry_id)
             await options.async_configure(
                 form["flow_id"],
-                {"clear_week": True, "clear_door": True, "extended_reports": True},
+                {
+                    "clear_week": True,
+                    "clear_door": True,
+                    "extended_reports": True,
+                    "lan_fallback": False,
+                },
             )
             await hass.async_block_till_done()
             assert "weekly_divisor" not in entry.options
+            assert hass.states.get(temp).state == "unavailable"
             assert float(hass.states.get(week).state) == 6.6
             assert reading("door_open_duration_week").state == "unavailable"
             cloud.request_signed_proxy.side_effect = None
@@ -198,6 +272,7 @@ async def run(config_dir: str) -> None:
                 "msg": "Unsupported type PRIVATE",
                 "data": None,
             }
+            entry.runtime_data._next_report = 0
             await entry.runtime_data.async_refresh()
             await hass.async_block_till_done()
             assert hass.states.get(energy).state == "unavailable"

@@ -33,14 +33,21 @@
   "options": {
     "step": {
       "init": {
-        "title": "Energy and door reports",
-        "description": "Raw weekly totals · this week **{current}**, last week **{previous}**. Energy divisor **{divisor}**. Door time unit **{door_unit}**.\n\nLeave kWh blank if the weekly reading matches. To enable door duration, enter the difference in minutes from TSmartLife → Week → Trends. Enter a positive number for either an increase or a decrease. Only conversion settings are saved.",
+        "title": "Data sources and reports",
+        "description": "Raw weekly totals · this week **{current}**, last week **{previous}**. Energy divisor **{divisor}**. Door time unit **{door_unit}**.\n\nLeave kWh blank if the weekly reading matches. To enable door duration, enter the difference in minutes from TSmartLife → Week → Trends. Enter a positive number for either an increase or a decrease. LAN fallback is optional. Leave it off for cloud-only readings.",
         "data": {
           "app_week_kwh": "TSmartLife total this week (kWh, optional)",
           "clear_week": "Reset the energy divisor to 1",
           "door_delta_minutes": "Difference in door open time between weeks (minutes, optional)",
           "clear_door": "Clear the confirmed door time unit",
-          "extended_reports": "Try additional monthly and yearly reports"
+          "extended_reports": "Try additional monthly and yearly reports",
+          "lan_fallback": "Use Midea AC LAN for missing status fields"
+        }
+      },
+      "sources": {
+        "title": "Data sources",
+        "data": {
+          "lan_fallback": "Use Midea AC LAN for missing status fields"
         }
       }
     },
@@ -61,6 +68,36 @@
     "binary_sensor": {
       "online": {
         "name": "Cloud connection"
+      },
+      "refrigerator_door": {
+        "name": "Refrigerator door"
+      },
+      "freezer_door": {
+        "name": "Freezer door"
+      },
+      "flex_zone_door": {
+        "name": "Flex zone door"
+      },
+      "storage_mode": {
+        "name": "Super cool"
+      },
+      "freezing_mode": {
+        "name": "Super freeze"
+      },
+      "holiday_mode": {
+        "name": "Holiday mode"
+      },
+      "smart_mode": {
+        "name": "Intelligent mode"
+      },
+      "energy_saving_mode": {
+        "name": "Energy saving mode"
+      },
+      "microcrystal_fresh": {
+        "name": "Microcrystal fresh"
+      },
+      "electronic_smell": {
+        "name": "Deodorizing"
       }
     },
     "sensor": {
@@ -112,6 +149,72 @@
       },
       "door_open_duration_week": {
         "name": "Door open time this week"
+      },
+      "refrigerator_setting_temp": {
+        "name": "Refrigerator set temperature"
+      },
+      "freezer_setting_temp": {
+        "name": "Freezer set temperature"
+      },
+      "flex_zone_setting_temp": {
+        "name": "Flex zone set temperature"
+      },
+      "humidity": {
+        "name": "Humidity level"
+      },
+      "variable_mode": {
+        "name": "Flex zone mode"
+      },
+      "cloud_status": {
+        "name": "Cloud status coverage",
+        "state": {
+          "complete": "All 9 core fields",
+          "partial": "Partial response",
+          "no_data": "No live data",
+          "offline": "Offline"
+        }
+      },
+      "raw_door_time_today": {
+        "name": "Raw door time today"
+      },
+      "energy_yesterday": {
+        "name": "Energy yesterday"
+      },
+      "door_open_count_yesterday": {
+        "name": "Door openings yesterday"
+      },
+      "door_open_duration_yesterday": {
+        "name": "Door open time yesterday"
+      },
+      "raw_door_time_yesterday": {
+        "name": "Raw door time yesterday"
+      },
+      "raw_door_time_week": {
+        "name": "Raw door time this week"
+      },
+      "door_open_count_last_week": {
+        "name": "Door openings last week"
+      },
+      "door_open_duration_last_week": {
+        "name": "Door open time last week"
+      },
+      "raw_door_time_last_week": {
+        "name": "Raw door time last week"
+      },
+      "door_open_count_month": {
+        "name": "Door openings this month"
+      },
+      "raw_door_time_month": {
+        "name": "Raw door time this month"
+      },
+      "energy_last_month": {
+        "name": "Energy last month"
+      },
+      "door_open_count_last_month": {
+        "name": "Door openings last month"
+      },
+      "raw_door_time_last_month": {
+        "name": "Raw door time last month"
       }
     }
   }

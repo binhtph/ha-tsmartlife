@@ -1,7 +1,9 @@
 """Share only non-identifying information useful for report compatibility."""
 
 from .const import CONF_MODEL, EXTRA_REPORTS
+from .entity import live_reading
 from .report import REPORT_PATH
+from .status import ACTUAL, CORE, DOORS, EXTRA, FEATURES, MODES, SETTINGS
 
 
 async def async_get_config_entry_diagnostics(hass, entry):
@@ -14,6 +16,17 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "temperature_query": snapshot.query_status,
         "temperature_code": snapshot.query_code,
         "cloud_temperature_fields": sorted(snapshot.temperatures),
+        "cloud_status_queries": snapshot.live.queries,
+        "missing_core_fields": sorted(CORE - snapshot.live.values.keys()),
+        "status_poll_seconds": coordinator.update_interval.total_seconds(),
+        "lan_fallback": coordinator.lan_fallback,
+        "field_sources": {
+            key: live_reading(coordinator, key)[2] or "unavailable"
+            for key in sorted(
+                set(ACTUAL + SETTINGS + DOORS + MODES + FEATURES + EXTRA)
+                | snapshot.live.values.keys()
+            )
+        },
         "report_path": REPORT_PATH,
         "report_status": snapshot.report.status,
         "report_code": snapshot.report.code,
