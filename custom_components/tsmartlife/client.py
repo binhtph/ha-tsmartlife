@@ -76,7 +76,7 @@ class Client:
         self._known: dict[int, Fridge] = {}
         self._listed = 0.0
         self._paused: Report | None = None
-        self.report_type_trial: str | None = None
+        self.report_type_trial: int | None = None
 
     async def discover(self) -> dict[int, Fridge]:
         """Refresh account membership, renewing an expired session once."""
@@ -113,7 +113,7 @@ class Client:
     async def _report(self, appliance_id: int) -> Report:
         if self._paused is not None:
             return self._paused
-        payload = {"applianceId": str(appliance_id)}
+        payload: dict[str, str | int] = {"applianceId": str(appliance_id)}
         fridge = self._known.get(appliance_id)
         self.report_type_trial = TRIAL_TYPES.get(fridge.model) if fridge else None
         if self.report_type_trial is not None:

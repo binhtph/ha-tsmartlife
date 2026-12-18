@@ -76,8 +76,8 @@ async def run(config_dir: str) -> None:
             await hass.async_block_till_done()
             assert hass.states.get(temp).state == "unavailable"
             cloud.request_signed_proxy.return_value = {
-                "code": 10001,
-                "msg": "Missing parameter type PRIVATE",
+                "code": 10004,
+                "msg": "Unsupported type PRIVATE",
                 "data": None,
             }
             await entry.runtime_data.async_refresh()
@@ -86,14 +86,14 @@ async def run(config_dir: str) -> None:
             snapshot = entry.runtime_data.data
             assert snapshot.query_code == 1306
             assert snapshot.report.status == "rejected"
-            assert snapshot.report.code == "10001"
+            assert snapshot.report.code == "10004"
             from custom_components.tsmartlife.diagnostics import (
                 async_get_config_entry_diagnostics,
             )
 
             diag = await async_get_config_entry_diagnostics(hass, entry)
-            assert diag["report_type_trial"] == "week"
-            assert diag["report_error_hints"] == ["parameter", "missing", "type"]
+            assert diag["report_type_trial"] == 1
+            assert diag["report_error_hints"] == ["unsupported", "type"]
             assert diag["received_fields"] == []
             assert "PRIVATE" not in str(diag)
             await entry.runtime_data.async_refresh()

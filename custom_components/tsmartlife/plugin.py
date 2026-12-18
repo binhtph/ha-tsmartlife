@@ -6,10 +6,12 @@ import io
 import re
 import zipfile
 import zlib
+from dataclasses import dataclass, field
 
 from yarl import URL
 
 from .client import API_ERRORS, Client, CloudUnavailable, LoginError
+from .period import call_argument, period_hints
 
 MAX_ARCHIVE = 24 * 1024 * 1024
 MAX_TEXT = 48 * 1024 * 1024
@@ -110,7 +112,7 @@ def _property_kind(name, value):
     return "expression"
 
 
-def _report_objects(window, symbol, objects):
+def _report_objects(window, symbol, objects, expressions):
     """Collect flat object candidates, keeping nearby unrelated keys separate.
 
     This is a bounded heuristic for minified JS, not a JS parser. Never use
@@ -137,6 +139,15 @@ def _report_objects(window, symbol, objects):
         target, relation = _call_site(window, obj, symbol)
         if (
             relation != "nearby"
+            and keys & DEVICE_KEYS
+            and "type" in keys
+            and len(expressions) < 10
+        ):
+            hints = period_hints(window, obj, target, relation)
+            if hints and hints not in expressions:
+                expressions.append(hints)
+        if (
+            relation != "nearby"
             or keys & DEVICE_KEYS
             or len(keys) > 1
             or any(kind.startswith(("number:", "string:")) for kind in props.values())
@@ -150,18 +161,33 @@ def _report_objects(window, symbol, objects):
             )
 
 
-def _report_references(text, references, objects):
+@dataclass
+class _ReportHints:
+    references: set = field(default_factory=set)
+    objects: set = field(default_factory=set)
+    expressions: list = field(default_factory=list)
+    calls: set = field(default_factory=set)
+
+
+def _report_references(text, hints):
     """Find names near report calls, even when a URL lives in a separate module."""
     for index, match in enumerate(REPORT_REFERENCE.finditer(text)):
         if index >= 96:
             return
         if match.group() != "energyReportInfo":
+            if (
+                len(hints.calls) < 16
+                and (call := REPORT_CALL.match(text, match.start()))
+                and (arg := call_argument(text, call.end()))
+            ):
+                hints.calls.add((call[1], arg))
             _report_objects(
                 text[max(0, match.start() - 1500) : match.end() + 1500],
                 match.group(),
-                objects,
+                hints.objects,
+                hints.expressions,
             )
-        if len(references) >= 32:
+        if len(hints.references) >= 32:
             continue
         window = text[max(0, match.start() - 800) : match.end() + 1200]
         names = set()
@@ -169,14 +195,14 @@ def _report_references(text, references, objects):
             if REPORT_WORD.search(name) and not SENSITIVE.search(name):
                 names.add(name)
         if names:
-            references.add((match.group(), tuple(sorted(names)[:24])))
+            hints.references.add((match.group(), tuple(sorted(names)[:24])))
 
 
-def _inspect(text, paths, fields, references, objects):
+def _inspect(text, paths, fields, hints):
     text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\"", '"')
     if not ENERGY.search(text):
         return
-    _report_references(text, references, objects)
+    _report_references(text, hints)
     for match in PATH.finditer(text):
         path = match.group()
         if SENSITIVE.search(path) or path.lower().endswith(
@@ -206,8 +232,7 @@ def inspect_plugin(blob: bytes) -> dict:
         return {"status": "invalid_size"}
     result = {"sha256": hashlib.sha256(blob).hexdigest(), "bytes": len(blob)}
     paths, fields = {}, set()
-    references = set()
-    objects = set()
+    hints = _ReportHints()
     count, remaining = 0, MAX_TEXT
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as package:
@@ -238,8 +263,7 @@ def inspect_plugin(blob: bytes) -> dict:
                     content.decode("utf-8", "replace"),
                     paths,
                     fields,
-                    references,
-                    objects,
+                    hints,
                 )
                 count += 1
     except (
@@ -260,13 +284,18 @@ def inspect_plugin(blob: bytes) -> dict:
             for p in sorted(paths, key=lambda p: (not bool(ENERGY.search(p)), p))
         ],
         "energy_names": sorted(fields),
+        "report_expressions": hints.expressions,
+        "report_calls": [
+            {"symbol": key, "first_argument": value}
+            for key, value in sorted(hints.calls)
+        ],
         "report_objects": [
             {"symbol": symbol, "relation": relation, "fields": dict(props)}
-            for symbol, relation, props in sorted(objects)
+            for symbol, relation, props in sorted(hints.objects)
         ],
         "report_references": [
             {"symbol": symbol, "nearby_keys": list(keys)}
-            for symbol, keys in sorted(references)
+            for symbol, keys in sorted(hints.references)
         ],
     }
 

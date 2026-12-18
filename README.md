@@ -1,6 +1,6 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.5 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.6 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
 
 Bản 0.1.3 hỗ trợ tải plugin từ liên kết HTTPS thuộc `msmartlife.net` do dịch vụ tra cứu plugin trả về. Nếu thấy `untrusted_download`, kiểm tra thêm `reason` để phân biệt miền, cổng, giao thức và thông tin đăng nhập trong liên kết. Sau khi cập nhật, nhấn lại nút phân tích để lấy kết quả mới.
 
@@ -14,15 +14,18 @@ Nút dùng tài khoản đã đăng nhập để tra gói plugin theo mã model 
 
 Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` với mã `9999`. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng.
 
-### Thử nghiệm báo cáo điện năng 0.1.5
+### Thử nghiệm báo cáo điện năng 0.1.6
 
-Chưa xác nhận đọc được kWh thật trên 310A0792. Đường dẫn thiếu tiền tố `/bx` trả mã 40404. Bản 0.1.4 gọi `/bx/v1/api/plugin/getEnergyStatisticsRep` với mỗi `applianceId` và nhận mã 10001, dữ liệu rỗng. Chưa xác định được ý nghĩa mã này. Plugin có các từ `type` và `week` gần hàm thống kê. Khi bật báo cáo cho 310A0792, bản 0.1.5 thử thêm `type: "week"` vào yêu cầu lúc cập nhật cloud. Giá trị và kiểu dữ liệu của tham số này là giả thuyết. Nếu cloud từ chối, tích hợp tạm dừng truy vấn báo cáo tới khi tải lại.
+Chưa xác nhận đọc được kWh trên 310A0792. Đường dẫn thiếu tiền tố `/bx` trả mã 40404. Bản 0.1.4 gọi `/bx/v1/api/plugin/getEnergyStatisticsRep` với mỗi `applianceId` và nhận mã 10001. Bản 0.1.5 gửi thêm `type: "week"` và nhận mã 10004 cùng nhãn `unsupported`, `type`. Một biến có thể được truyền vào `getEnergyStatInfo` chứa ba trường riêng là `applianceId`, `type` và `week`. Plugin tính các giá trị bằng biểu thức.
+
+Khi bật báo cáo cho 310A0792, bản 0.1.6 thử đổi riêng `type` thành số nguyên `1`. Chưa xác định số này đại diện cho kỳ nào. Yêu cầu vẫn bỏ qua `week` để kiểm tra từng thay đổi. Tích hợp dừng truy vấn báo cáo khi bị từ chối hoặc chưa nhận dạng được định dạng, tới khi tải lại. Chỉ những tổng xác định được kỳ và đơn vị mới được đưa vào cảm biến.
 
 Sau khi cập nhật, khởi động lại HA rồi chạy **Analyze energy plugin** một lần. Nút này chỉ phân tích plugin. Xem các trường sau trong `data` của tệp chẩn đoán.
 
 - `report_type_trial` cho biết giá trị thử nghiệm đã dùng. `report_error_hints` chứa nhãn từ khóa trong thông báo lỗi. `no_message` nghĩa là không tìm thấy thông báo trong các trường đã kiểm tra, `unclassified` nghĩa là không nhận diện được từ khóa. Tích hợp bỏ nội dung gốc.
 - `plugin_analysis.report_objects` nhóm các trường theo từng đối tượng JavaScript đơn giản. `argument` gợi ý đối số trực tiếp, `variable_candidate` là biến có thể đã được truyền vào hàm và `nearby` chỉ cho biết vị trí gần nhau. `expression` nghĩa là chưa xác định được giá trị. Phân tích tĩnh có thể bỏ sót tham số hoặc ghép nhầm trường.
-- Đối chiếu `report_code`, `response_shape`, `received_fields` và số kWh cùng kỳ trên ứng dụng trước khi sử dụng kết quả.
+- `plugin_analysis.report_expressions` mô tả cách tạo tham số, các phép gán và so sánh có thể liên quan. `v0`, `v1` là tên thay thế trong từng mục. `plugin_analysis.report_calls` liệt kê một số đối số đầu tiên có thể liên quan đến kỳ thống kê. Không dùng các biểu thức này để gửi lệnh.
+- Mã `report_code` bằng `"0"` vẫn có thể đi kèm `unrecognized` khi thiếu thông tin để giải mã. Xem `response_shape` để biết kiểu dữ liệu, nhãn kỳ và đơn vị đã nhận diện. Đối chiếu `received_fields` và số kWh cùng kỳ trên ứng dụng trước khi sử dụng kết quả.
 
 ## Cài đặt
 

@@ -8,9 +8,10 @@ from typing import Any
 from .const import PERIODS
 
 # The unprefixed route returned 40404. /bx with just applianceId returned
-# 10001 on 310A0792. The vendor's period encoding is still unconfirmed.
+# 10001 on 310A0792. The string "week" gave 10004 (unsupported type).
+# Change only type. Never assign a period or unit based on the trial value.
 REPORT_PATH = "/bx/v1/api/plugin/getEnergyStatisticsRep"
-TRIAL_TYPES = {"310A0792": "week"}
+TRIAL_TYPES = {"310A0792": 1}
 PERIOD_NAMES = {
     "today": ("today", "day", "daily"),
     "week": ("week", "weekly", "thisweek"),
@@ -60,6 +61,9 @@ def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
         "unsupported": r"unsupported|not supported|不支持",
         "applianceId": r"appliance_?id|设备编号",
         "type": r"(?<![a-z])type(?![a-z])|类型",
+        "week": r"(?<![a-z])week(?![a-z])|星期|周|tuần",
+        "number": r"integer|numeric|number|整数|数字",
+        "string": r"string|字符串",
         "date": r"date|日期",
         "time": r"time|时间",
     }
@@ -101,11 +105,24 @@ def _shape(obj: Any, depth: int = 0) -> Any:
         ):
             continue
         if re.search(
-            "data|result|energy|total|elec|kwh|power|unit|day|week|month|year|door|report|list|stat|code|time|value|count|date|usage|consum|amount|period|quantity|duration|average",
+            "data|result|energy|total|elec|kwh|power|unit|day|week|month|year|door|report|list|stat|code|time|value|count|date|usage|consum|amount|period|quantity|duration|average|^type$|^start$|^end$|^sum$|^detail$|^range$",
             name,
             re.IGNORECASE,
         ):
-            result[name] = _shape(value, depth + 1)
+            if (
+                isinstance(value, str)
+                and _key(name) in {"unit", "energyunit"}
+                and _key(value) in DIVISORS
+            ):
+                result[name] = "str(Wh)" if _key(value) == "wh" else "str(kWh)"
+            elif (
+                isinstance(value, str)
+                and _key(name) in {"period", "type"}
+                and _key(value) in PERIOD_NAMES
+            ):
+                result[name] = f"str({_key(value)})"
+            else:
+                result[name] = _shape(value, depth + 1)
     return result
 
 
@@ -152,13 +169,15 @@ def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
         return Report("unrecognized", shape=shape)
     payload = response.get("result", response.get("data"))
     if payload is None or payload == {} or payload == []:
-        return Report("empty", shape=shape)
+        return Report("empty", code="0", shape=shape)
     if not isinstance(payload, dict):
-        return Report("unrecognized", shape=shape)
+        return Report("unrecognized", code="0", shape=shape)
     for obj in (response, payload):
         for key in ("applianceId", "applianceCode"):
             if key in obj and str(obj[key]) != str(appliance_id):
-                return Report("rejected", shape=shape)
+                return Report(
+                    "rejected", code="0", shape=shape, hints=("device_mismatch",)
+                )
     fields = {_key(key): value for key, value in payload.items()}
     values = {}
     for period in PERIODS:
@@ -171,6 +190,5 @@ def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
     if duration is not None:
         values["door_open_duration_today"] = duration
     if not any(k.startswith("energy_") for k in values):
-        return Report("unrecognized", shape=shape)
-    status = "available"
-    return Report(status, values, shape=shape)
+        return Report("unrecognized", code="0", shape=shape)
+    return Report("available", values, code="0", shape=shape)

@@ -160,6 +160,61 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    def test_dynamic_period_expressions(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "ui.js",
+                "function getEnergyStatInfo(t){var secretIndex=this.state.tabIndex+1;"
+                "var a={applianceId:123456789,type:secretIndex,week:(new Date).getDay()};"
+                "return d.getEnergyStatInfo(a)}"
+                "if(2===secretIndex)this.getEnergyStatInfo(1);",
+            )
+            archive.writestr(
+                "page.js", 'getEnergyStatInfo("W");getEnergyStatInfo("PRIVATE");'
+            )
+        result = inspect_plugin(content.getvalue())
+        hint = result["report_expressions"][0]
+        self.assertEqual(hint["relation"], "variable_candidate")
+        self.assertEqual(
+            hint["fields"], {"type": "v0", "week": "( new Date ) . getDay ( )"}
+        )
+        self.assertIn("v0 = this . state . tabIndex + 1", hint["possible_bindings"])
+        self.assertIn("2 === v0", hint["nearby_comparisons"])
+        self.assertEqual(
+            {item["first_argument"] for item in result["report_calls"]}, {"1", '"W"'}
+        )
+        for secret in ("123456789", "secretIndex", "PRIVATE"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_period_arrays_calls_and_redaction(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "report.js",
+                'var unknown="NEVER_SHARE";'
+                'getEnergyStatInfo({applianceId:x,type:["W","M","Y"][n],'
+                'week:unknown?f(0,1):123456789,day:"PRIVATE"});',
+            )
+        result = inspect_plugin(content.getvalue())
+        hint = result["report_expressions"][0]
+        self.assertEqual(hint["relation"], "argument")
+        self.assertEqual(hint["fields"]["type"], '[ "W" , "M" , "Y" ] [ v0 ]')
+        self.assertIn("( 0 , 1 )", hint["fields"]["week"])
+        self.assertIn("v1 = <string>", hint["possible_bindings"])
+        for secret in ("123456789", "PRIVATE", "NEVER_SHARE"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_unrelated_period_object_ignored(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "unrelated.js",
+                "const x={applianceId:id,type:t,week:w};"
+                "const y={type:1};getEnergyStatInfo(y);",
+            )
+        self.assertEqual(inspect_plugin(content.getvalue())["report_expressions"], [])
+
     def test_empty(self):
         self.assertEqual(inspect_plugin(b"test")["status"], "unreadable_archive")
         content = io.BytesIO()
@@ -246,6 +301,32 @@ class Reports(unittest.TestCase):
             ("unclassified",),
         )
 
+    def test_unsupported_type_and_week_hints(self):
+        for message in ("Unsupported type", "不支持的类型"):
+            report = parse_report({"code": 10004, "msg": message, "data": None}, 123)
+            self.assertEqual(report.hints, ("unsupported", "type"))
+            self.assertEqual(report.code, "10004")
+            self.assertEqual(report.values, {})
+        report = parse_report({"code": 10001, "msg": "week is required, integer"}, 123)
+        self.assertEqual(set(report.hints), {"missing", "number", "week"})
+
+    def test_code_zero_and_explicit_unit_hints(self):
+        response = {
+            "code": 0,
+            "data": {"statEnergyUsed": "999", "unit": "kW·h", "period": "week"},
+        }
+        result = parse_report(response, 123)
+        self.assertEqual(result.code, "0")
+        self.assertEqual(result.status, "unrecognized")
+        self.assertEqual(
+            result.shape["data"],
+            {"statEnergyUsed": "str", "unit": "str(kWh)", "period": "str(week)"},
+        )
+        self.assertEqual(result.values, {})
+        self.assertNotIn("999", repr(result))
+        response["data"].update(unit="PRIVATE", period="PRIVATE")
+        self.assertNotIn("PRIVATE", repr(parse_report(response, 123)))
+
     def test_privacy(self):
         report = parse_report(
             {
@@ -316,7 +397,7 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         )
         self.cloud.list_appliances.assert_awaited_once()
 
-    async def test_week_trial_only_on_target_and_pause_on_rejection(self):
+    async def test_numeric_trial_only_on_target_and_pause_on_rejection(self):
         self.cloud.request_signed_proxy.return_value = {
             "code": 10001,
             "msg": "invalid parameter",
@@ -326,17 +407,32 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         for _ in range(2):
             data = await self.client.read(123, True)
             self.assertEqual(data.report.code, "10001")
-            self.assertEqual(self.client.report_type_trial, "week")
+            self.assertEqual(self.client.report_type_trial, 1)
             self.assertEqual(data.report.values, {})
         self.cloud.request_signed_proxy.assert_awaited_once_with(
             "/bx/v1/api/plugin/getEnergyStatisticsRep",
-            {"applianceId": "123", "type": "week"},
+            {"applianceId": "123", "type": 1},
         )
         self.cloud.list_appliances.return_value[123]["model"] = "other"
         await Client(self.cloud).read(123, True)
         self.assertEqual(
             self.cloud.request_signed_proxy.await_args.args[1], {"applianceId": "123"}
         )
+
+    async def test_trial_does_not_imply_a_unit_or_period(self):
+        self.cloud.request_signed_proxy.return_value = {
+            "code": 0,
+            "data": {"statEnergyUsed": 48, "type": 1, "week": 0},
+        }
+        snapshot = await self.client.read(123, True)
+        self.assertEqual(snapshot.report.values, {})
+        self.assertEqual(snapshot.report.status, "unrecognized")
+        self.assertEqual(
+            snapshot.report.shape["data"],
+            {"statEnergyUsed": "int", "type": "int", "week": "int"},
+        )
+        await self.client.read(123, True)
+        self.cloud.request_signed_proxy.assert_awaited_once()
 
     async def test_unavailable(self):
         with self.assertRaises(CloudUnavailable):
