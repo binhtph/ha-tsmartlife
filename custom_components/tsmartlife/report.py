@@ -7,9 +7,9 @@ from typing import Any
 
 from .const import PERIODS
 
-# This path is a candidate from the Midea MRF29D3A manual, p. 19.
-# Its availability on the TSmartLife proxy and JSON contract are unverified.
-REPORT_PATH = "/v1/api/plugin/getEnergyStatisticsRep"
+# Both forms occur in the 310A0792 plugin. The unprefixed route returned
+# 40404. The /bx route and the report payload still need live validation.
+REPORT_PATH = "/bx/v1/api/plugin/getEnergyStatisticsRep"
 PERIOD_NAMES = {
     "today": ("today", "day", "daily"),
     "week": ("week", "weekly", "thisweek"),
@@ -62,7 +62,7 @@ def _shape(obj: Any, depth: int = 0) -> Any:
         ):
             continue
         if re.search(
-            "data|result|energy|total|elec|kwh|power|unit|day|week|month|year|door|report|list|stat|code|time|value|count|date",
+            "data|result|energy|total|elec|kwh|power|unit|day|week|month|year|door|report|list|stat|code|time|value|count|date|usage|consum|amount|period|quantity|duration|average",
             name,
             re.IGNORECASE,
         ):

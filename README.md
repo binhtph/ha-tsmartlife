@@ -1,6 +1,6 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.3 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.4 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
 
 Bản 0.1.3 hỗ trợ tải plugin từ liên kết HTTPS thuộc `msmartlife.net` do dịch vụ tra cứu plugin trả về. Nếu thấy `untrusted_download`, kiểm tra thêm `reason` để phân biệt miền, cổng, giao thức và thông tin đăng nhập trong liên kết. Sau khi cập nhật, nhấn lại nút phân tích để lấy kết quả mới.
 
@@ -14,7 +14,7 @@ Nút dùng tài khoản đã đăng nhập để tra gói plugin theo mã model 
 
 Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` và yêu cầu báo cáo điện năng trả mã `40404`. Bản này chưa lấy được kWh trên tủ đó. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng. Chẩn đoán có thêm `temperature_code` để xác định kết quả truy vấn nhiệt độ độc lập với mã báo cáo.
 
-**Giới hạn thử nghiệm** — Đã thử bằng dữ liệu mô phỏng. Đăng nhập trên tài khoản của bạn, phản hồi nhiệt độ và API điện năng của 310A0792 cần được xác nhận trên thiết bị. Đường dẫn báo cáo `/v1/api/plugin/getEnergyStatisticsRep` được suy ra từ [tài liệu Midea MRF29D3A trang 19](https://www.midea.com/content/dam/midea-aem/us/manuals/-Updated-MRF29D3A-User-Manual.pdf#page=19) của dòng tủ khác. Cấu trúc dữ liệu trả về của Toshiba vẫn chưa rõ.
+**Thử nghiệm báo cáo điện năng 0.1.4**. Plugin của 310A0792 chứa cả hai biến thể của getEnergyStatisticsRep. Đường dẫn cũ thiếu tiền tố `/bx` trả mã 40404. Phiên bản này thử `/bx/v1/api/plugin/getEnergyStatisticsRep` với trường `applianceId` khi đã bật báo cáo. Cần đối chiếu dữ liệu thực tế với TSmartLife để xác nhận đường dẫn, tham số và đơn vị. Nếu chưa thấy kWh, chạy lại nút phân tích và xem `data.plugin_analysis.report_references` cùng `report_code` và `response_shape`. Các tên trong cùng đoạn mã chỉ là gợi ý về tham số.
 
 ## Cài đặt
 

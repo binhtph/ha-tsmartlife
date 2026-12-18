@@ -87,6 +87,32 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.get.call_count, 2)
         self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
 
+    def test_report_reference_separate_from_url(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "routes.js", 'const api="/bx/v1/api/plugin/getEnergyStatisticsRep"'
+            )
+            archive.writestr(
+                "screen.js",
+                'getEnergyStatInfo({applianceCode:123456789,"statType":2,reportDate:"today",energyToken:"secret"})',
+            )
+        result = inspect_plugin(content.getvalue())
+        self.assertEqual(
+            result["paths"][0]["path"], "/bx/v1/api/plugin/getEnergyStatisticsRep"
+        )
+        self.assertEqual(
+            result["report_references"],
+            [
+                {
+                    "symbol": "getEnergyStatInfo",
+                    "nearby_keys": ["applianceCode", "reportDate", "statType"],
+                }
+            ],
+        )
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("123456789", json.dumps(result))
+
     def test_empty(self):
         self.assertEqual(inspect_plugin(b"test")["status"], "unreadable_archive")
         content = io.BytesIO()
@@ -263,6 +289,6 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report.values, {"energy_year": 407.8})
         request = session.request.await_args
         self.assertTrue(
-            request.args[1].endswith("alias=/v1/api/plugin/getEnergyStatisticsRep")
+            request.args[1].endswith("alias=/bx/v1/api/plugin/getEnergyStatisticsRep")
         )
         self.assertEqual(json.loads(request.kwargs["data"]), {"applianceId": "123"})

@@ -43,10 +43,35 @@ PARAM = re.compile(
 )
 
 
-def _inspect(text, paths, fields):
+REPORT_REFERENCE = re.compile(
+    r"\b(?:getEnergyStatisticsRep|getEnergyStatInfo|energyStatApi|energyReportInfo|statEnergyUsed)\b"
+)
+REPORT_KEY = re.compile(r"""(?<![\w$])([a-zA-Z][a-zA-Z0-9_]{1,40})['"]?\s*:\s*""")
+REPORT_WORD = re.compile(
+    r"appliance|device|statistic|energy|consum|electric|power|date|time|period|type|unit|day|month|year|week|range|start|end|zone|dimension|granularity|report|cycle|locale|lang|page|params|query|^msg$",
+    re.IGNORECASE,
+)
+
+
+def _report_references(text, references):
+    """Find names near report calls, even when a URL lives in a separate module."""
+    for match in REPORT_REFERENCE.finditer(text):
+        if len(references) >= 32:
+            return
+        window = text[max(0, match.start() - 800) : match.end() + 1200]
+        names = set()
+        for name in REPORT_KEY.findall(window):
+            if REPORT_WORD.search(name) and not SENSITIVE.search(name):
+                names.add(name)
+        if names:
+            references.add((match.group(), tuple(sorted(names)[:24])))
+
+
+def _inspect(text, paths, fields, references):
     text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\"", '"')
     if not ENERGY.search(text):
         return
+    _report_references(text, references)
     for match in PATH.finditer(text):
         path = match.group()
         if SENSITIVE.search(path) or path.lower().endswith(
@@ -76,6 +101,7 @@ def inspect_plugin(blob: bytes) -> dict:
         return {"status": "invalid_size"}
     result = {"sha256": hashlib.sha256(blob).hexdigest(), "bytes": len(blob)}
     paths, fields = {}, set()
+    references = set()
     count, remaining = 0, MAX_TEXT
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as package:
@@ -102,7 +128,7 @@ def inspect_plugin(blob: bytes) -> dict:
                 remaining -= len(content)
                 if remaining < 0:
                     return {**result, "status": "text_limit"}
-                _inspect(content.decode("utf-8", "replace"), paths, fields)
+                _inspect(content.decode("utf-8", "replace"), paths, fields, references)
                 count += 1
     except (
         zipfile.BadZipFile,
@@ -122,6 +148,10 @@ def inspect_plugin(blob: bytes) -> dict:
             for p in sorted(paths, key=lambda p: (not bool(ENERGY.search(p)), p))
         ],
         "energy_names": sorted(fields),
+        "report_references": [
+            {"symbol": symbol, "nearby_keys": list(keys)}
+            for symbol, keys in sorted(references)
+        ],
     }
 
 
