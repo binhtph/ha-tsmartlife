@@ -19,6 +19,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "cloud_status_queries": snapshot.live.queries,
         "missing_core_fields": sorted(CORE - snapshot.live.values.keys()),
         "status_poll_seconds": coordinator.update_interval.total_seconds(),
+        "requested_status_poll_seconds": int(coordinator.status_poll),
         "lan_fallback": coordinator.lan_fallback,
         "field_sources": {
             key: live_reading(coordinator, key)[2] or "unavailable"

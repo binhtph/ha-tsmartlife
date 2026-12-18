@@ -41,13 +41,21 @@
           "door_delta_minutes": "Chênh lệch thời gian mở cửa giữa hai tuần (phút, tùy chọn)",
           "clear_door": "Xóa đơn vị thời gian mở cửa đã xác nhận",
           "extended_reports": "Thử đọc thêm báo cáo tháng và năm",
-          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái"
+          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái",
+          "status_poll_seconds": "Chu kỳ đọc trạng thái cloud (giây)"
+        },
+        "data_description": {
+          "status_poll_seconds": "Mặc định 300 giây. Chu kỳ ngắn tăng số yêu cầu và vẫn có thể bỏ lỡ lần mở cửa ngắn. Lịch lấy kWh giữ nguyên."
         }
       },
       "sources": {
         "title": "Nguồn dữ liệu",
         "data": {
-          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái"
+          "lan_fallback": "Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái",
+          "status_poll_seconds": "Chu kỳ đọc trạng thái cloud (giây)"
+        },
+        "data_description": {
+          "status_poll_seconds": "Mặc định 300 giây. Chu kỳ ngắn tăng số yêu cầu và vẫn có thể bỏ lỡ lần mở cửa ngắn. Lịch lấy kWh giữ nguyên."
         }
       }
     },

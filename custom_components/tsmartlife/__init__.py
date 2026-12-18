@@ -21,10 +21,13 @@ from .const import (
     CONF_LAN,
     CONF_MODEL,
     CONF_REPORT,
+    CONF_STATUS_POLL,
     CONF_WEEK_DIVISOR,
+    DEFAULT_STATUS_POLL,
     DEFAULT_WEEK_DIVISOR,
     DOMAIN,
 )
+from .status import poll_seconds
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +64,7 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
         self.client.extended = entry.options.get(CONF_EXTENDED, True)
         self.lan_fallback = entry.options.get(CONF_LAN, False)
         self._target = entry.data[CONF_MODEL] == "310A0792"
+        self.status_poll = entry.options.get(CONF_STATUS_POLL, DEFAULT_STATUS_POLL)
         self.plugin_analysis = {"status": "not_requested"}
         self.appliance_id = entry.data[CONF_APPLIANCE]
         self.enable_report = entry.data[CONF_REPORT]
@@ -87,13 +91,14 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
             if previous is None:
                 self._next_report = time.monotonic() + 30 * 60
                 self._report_day = today
-            # Slow down if the new API cannot return any status on this account.
-            fast = bool(snapshot.live.values) and self._target
-            self.update_interval = timedelta(minutes=5 if fast else 30)
+            self.update_interval = timedelta(
+                seconds=poll_seconds(self._target, snapshot.live, self.status_poll)
+            )
             return snapshot
         except LoginError:
             raise ConfigEntryAuthFailed("TSmartLife sign-in rejected") from None
         except CloudUnavailable:
+            self.update_interval = timedelta(minutes=30)
             raise UpdateFailed(
                 "Unable to refresh the selected TSmartLife refrigerator"
             ) from None

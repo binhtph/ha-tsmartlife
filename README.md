@@ -1,8 +1,8 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.10 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên và tài khoản TSmartLife đã liên kết tủ. Home Assistant cài thư viện Python `midea-lan==2026.12.0` cho phần giao tiếp cloud. Có thể chạy độc lập hoặc song song với tích hợp Midea AC LAN.
+Bản thử nghiệm 0.1.11 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên và tài khoản TSmartLife đã liên kết tủ. Home Assistant cài thư viện Python `midea-lan==2026.12.0` cho phần giao tiếp cloud. Có thể chạy độc lập hoặc song song với tích hợp Midea AC LAN.
 
-## Nâng cấp từ 0.1.9
+## Nâng cấp lên 0.1.11
 
 Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant. Giữ nguyên tài khoản và các cảm biến hiện có. Mở **Settings → Devices & services → Toshiba TSmartLife → Configure**. **Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái** mặc định tắt, kể cả khi nâng cấp. Để so sánh hai tích hợp, giữ tùy chọn này tắt. Nhiệt độ từng lấy từ LAN có thể chuyển thành **Unavailable** nếu cloud chưa có dữ liệu. Việc này không ảnh hưởng đến thiết bị Midea AC LAN.
 
@@ -12,7 +12,13 @@ Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant.
 - Xem `data_source` và `status_method` trên từng cảm biến trạng thái. `lua`, `transparent` và `compact` đều là truy vấn qua Internet bằng phiên đăng nhập TSmartLife. Khi bật dự phòng, chỉ những trường còn thiếu mới được lấy từ entity LAN có tên mặc định của cùng tủ. Khi đó `status_method` là `midea_ac_lan` và `data_source` ghi entity cụ thể.
 - Trong **Download diagnostics**, xem `data.cloud_status_queries` để biết mã phản hồi, trạng thái và các tên trường hợp lệ của từng truy vấn. `data.field_sources` ghi nguồn theo từng trường. `data.lan_fallback` cho biết có cho phép tham chiếu LAN hay không. **Cloud connection** chỉ phản ánh trạng thái trực tuyến theo danh sách thiết bị.
 - Trong **Settings → Devices & services → Entities**, lọc theo **Toshiba TSmartLife** và các entity đã tắt. Các chỉ báo tùy chọn như chế độ thông minh, độ ẩm, chế độ Flex và thời gian mở cửa gốc được tắt mặc định. Các trường phụ có tên bắt đầu bằng **CA ·** chỉ đăng ký khi cloud trả giá trị hợp lệ. Chúng dùng tên trường giao thức và giữ nguyên giá trị khi chưa rõ đơn vị. Không sử dụng các byte tiêu thụ thô để tính kWh. Tích hợp chỉ đọc các trường thiết bị đã biết, bỏ qua dữ liệu tài khoản, đồng hồ, thông tin thực phẩm và các trường lạ.
-- Trạng thái được lấy khoảng 5 phút một lần khi có phản hồi, giãn về 30 phút nếu không nhận được dữ liệu. Báo cáo điện được lấy khoảng 30 phút một lần và làm mới ở lượt đầu tiên sang ngày mới theo múi giờ HA. Truy vấn định kỳ có thể bỏ lỡ lần mở cửa ngắn. Nên giữ cảm biến LAN cho cảnh báo tức thời.
+### Chu kỳ đọc cửa trên 310A0792
+
+Trong **Configure → Chu kỳ đọc trạng thái cloud (giây)**, chọn 15, 30, 60, 120 hoặc 300 giây. Mặc định 300 giây. Nếu đã xác nhận kWh và thời gian cửa, để trống hai ô nhập số và giữ nguyên hai tùy chọn xóa. Cả ba cửa và nhiệt độ dùng chung một lần đọc. Báo cáo điện vẫn cập nhật khoảng 30 phút một lần và ở lượt đầu tiên sang ngày mới theo giờ HA.
+
+- Chỉ dùng chu kỳ ngắn khi truy vấn Lua trả đủ chín trường chính. Khi thiếu trường hoặc phải ghép thêm nguồn khác, chu kỳ là 300 giây. Khi không có trạng thái, tích hợp chờ 30 phút. Trong diagnostics, so sánh `requested_status_poll_seconds` với `status_poll_seconds`.
+- 15 giây tạo tối đa khoảng 5.760 lượt hỏi trạng thái theo lịch mỗi ngày, gấp 20 lần mặc định. Nên dùng mức này để thử, rồi tăng khoảng cách nếu không cần cập nhật nhanh. Tủ vẫn có thể mở và đóng giữa hai lần lấy mẫu. Với cảnh báo tức thời, dùng cảm biến LAN đã kiểm chứng hoặc cảm biến cửa riêng.
+- Đã kiểm chứng trạng thái mở ngăn mát qua Lua trên một tủ 310A0792. Để kiểm tra hai cửa dưới, đóng các cửa còn lại, mở từng cửa riêng và chạy `homeassistant.update_entity` trên một cảm biến cửa TSmartLife. Kiểm tra cả ba cờ và nguồn dữ liệu. Cloud trả đủ chín trường chưa chứng minh từng cửa có tín hiệu riêng.
 
 ### Phạm vi thử nghiệm
 

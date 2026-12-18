@@ -119,6 +119,25 @@ async def run(config_dir: str) -> None:
                 "binary_sensor", "tsmartlife", "1234_ca_freezing_sensor_error"
             )
             assert entry.runtime_data.update_interval.total_seconds() == 300
+            options = hass.config_entries.options
+            form = await options.async_init(entry.entry_id)
+            saved = await options.async_configure(
+                form["flow_id"], {"status_poll_seconds": "15"}
+            )
+            await hass.async_block_till_done()
+            assert saved["type"] == "create_entry"
+            assert entry.runtime_data.update_interval.total_seconds() == 15
+            assert not entry.runtime_data.lan_fallback
+            door = registry.async_get_entity_id(
+                "binary_sensor", "tsmartlife", "1234_refrigerator_door"
+            )
+            calls = cloud.request_signed_proxy.await_count
+            for value in ("on", "off"):
+                cloud._api_request.return_value["status"]["storage_door_state"] = value
+                await entry.runtime_data.async_refresh()
+                assert hass.states.get(door).state == value
+                assert hass.states.get(door).attributes["status_method"] == "lua"
+            assert cloud.request_signed_proxy.await_count == calls
             hass.states.async_remove(source)
             await hass.async_block_till_done()
             assert float(hass.states.get(temp).state) == -18
@@ -196,6 +215,8 @@ async def run(config_dir: str) -> None:
 
             diag = await async_get_config_entry_diagnostics(hass, entry)
             assert diag["field_sources"]["freezer_door"] == "lua"
+            assert diag["status_poll_seconds"] == 15
+            assert diag["requested_status_poll_seconds"] == 15
             assert "NEVER_EXPORT" not in str(diag)
             assert len(diag["weekly_fields"]) == 6
             assert "407.8" not in str(diag)
@@ -221,6 +242,7 @@ async def run(config_dir: str) -> None:
                 {
                     "app_week_kwh": "6,6",
                     "door_delta_minutes": "2,6",
+                    "status_poll_seconds": "300",
                     "extended_reports": False,
                     "lan_fallback": True,
                 },

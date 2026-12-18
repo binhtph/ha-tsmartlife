@@ -30,7 +30,40 @@ from tsmartlife_client_test.report import (
     match_week_divisor,
     parse_report,
 )
-from tsmartlife_client_test.status import CORE, parse_ca, parse_lua, valid_value
+from tsmartlife_client_test.status import (
+    CORE,
+    DOORS,
+    Status,
+    parse_ca,
+    parse_lua,
+    poll_seconds,
+    valid_value,
+)
+
+
+class DoorPolling(unittest.TestCase):
+    def test_only_complete_lua_can_poll_faster(self):
+        live = Status()
+        self.assertEqual(poll_seconds(True, live, "15"), 1800)
+        live.add("lua", {key: False for key in DOORS}, {})
+        self.assertEqual(poll_seconds(True, live, "15"), 300)
+        live.add("transparent", {key: 1 for key in CORE}, {})
+        self.assertEqual(poll_seconds(True, live, "15"), 300)
+        live = Status()
+        live.add("lua", {key: 0 for key in CORE}, {})
+        for value in ("15", "30", "60", "120", "300"):
+            self.assertEqual(poll_seconds(True, live, value), int(value))
+        self.assertEqual(poll_seconds(False, live, "15"), 1800)
+        self.assertEqual(poll_seconds(True, live, "1"), 300)
+
+    def test_only_one_open_door_per_sample(self):
+        for index, key in enumerate(("storage", "flexzone", "freezer")):
+            sample = {
+                name + "_door_state": "on" if name == key else "off"
+                for name in ("storage", "flexzone", "freezer")
+            }
+            values, _ = parse_lua({"status": sample}, 123)
+            self.assertEqual([k for k in DOORS if values[k]], [DOORS[index]])
 
 
 class PluginTest(unittest.IsolatedAsyncioTestCase):

@@ -17,9 +17,12 @@ from .const import (
     CONF_LAN,
     CONF_MODEL,
     CONF_REPORT,
+    CONF_STATUS_POLL,
     CONF_WEEK_DIVISOR,
+    DEFAULT_STATUS_POLL,
     DEFAULT_WEEK_DIVISOR,
     DOMAIN,
+    STATUS_POLL_CHOICES,
 )
 from .report import REPORT_TYPES, match_door_unit, match_week_divisor
 
@@ -137,6 +140,23 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_init(self, user_input=None):
         entry = self.config_entry
         options = dict(entry.options)
+        poll_schema = {}
+        if entry.data[CONF_MODEL] == "310A0792":
+            current = options.get(CONF_STATUS_POLL, DEFAULT_STATUS_POLL)
+            poll_schema[vol.Required(CONF_STATUS_POLL, default=current)] = (
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(STATUS_POLL_CHOICES),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                )
+            )
+            if user_input is not None:
+                selected = user_input.get(CONF_STATUS_POLL, current)
+                if selected == DEFAULT_STATUS_POLL:
+                    options.pop(CONF_STATUS_POLL, None)
+                else:
+                    options[CONF_STATUS_POLL] = selected
         if not entry.data[CONF_REPORT] or REPORT_TYPES.get(entry.data[CONF_MODEL]) != 1:
             if user_input is not None:
                 return self.async_create_entry(
@@ -145,7 +165,10 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
             return self.async_show_form(
                 step_id="sources",
                 data_schema=vol.Schema(
-                    {vol.Required(CONF_LAN, default=options.get(CONF_LAN, False)): bool}
+                    {
+                        **poll_schema,
+                        vol.Required(CONF_LAN, default=options.get(CONF_LAN, False)): bool,
+                    }
                 ),
             )
         coordinator = getattr(entry, "runtime_data", None)
@@ -187,6 +210,7 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
                     vol.Optional("clear_week", default=False): bool,
                     vol.Optional("door_delta_minutes"): selector.TextSelector(),
                     vol.Optional("clear_door", default=False): bool,
+                    **poll_schema,
                     vol.Required(CONF_LAN, default=options.get(CONF_LAN, False)): bool,
                     vol.Required(
                         CONF_EXTENDED, default=options.get(CONF_EXTENDED, True)

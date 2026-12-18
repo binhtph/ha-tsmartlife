@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from midealan.devices.ca.message import MessageCAResponse
 
+from .const import DEFAULT_STATUS_POLL, STATUS_POLL_CHOICES
 from .telemetry import EXTRA_KEYS, PREFIX, optional_value
 
 ZONES = ("refrigerator", "flex_zone", "freezer")
@@ -67,6 +68,17 @@ class Status:
             if key not in self.values:
                 self.values[key] = value
                 self.sources[key] = method
+
+
+def poll_seconds(target: bool, live: Status, requested: str) -> int:
+    """Only accelerate a complete single-query Lua response from the 310A0792."""
+    if not target or not live.values:
+        return 1800
+    if requested in STATUS_POLL_CHOICES and all(
+        live.sources.get(key) == "lua" for key in CORE
+    ):
+        return int(requested)
+    return int(DEFAULT_STATUS_POLL)
 
 
 def valid_value(key, value, unit="celsius"):

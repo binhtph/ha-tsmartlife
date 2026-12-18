@@ -41,13 +41,21 @@
           "door_delta_minutes": "Difference in door open time between weeks (minutes, optional)",
           "clear_door": "Clear the confirmed door time unit",
           "extended_reports": "Try additional monthly and yearly reports",
-          "lan_fallback": "Use Midea AC LAN for missing status fields"
+          "lan_fallback": "Use Midea AC LAN for missing status fields",
+          "status_poll_seconds": "Cloud status interval (seconds)"
+        },
+        "data_description": {
+          "status_poll_seconds": "Default 300 seconds. Short intervals increase cloud traffic and can still miss brief openings. The energy report schedule stays the same."
         }
       },
       "sources": {
         "title": "Data sources",
         "data": {
-          "lan_fallback": "Use Midea AC LAN for missing status fields"
+          "lan_fallback": "Use Midea AC LAN for missing status fields",
+          "status_poll_seconds": "Cloud status interval (seconds)"
+        },
+        "data_description": {
+          "status_poll_seconds": "Default 300 seconds. Short intervals increase cloud traffic and can still miss brief openings. The energy report schedule stays the same."
         }
       }
     },
