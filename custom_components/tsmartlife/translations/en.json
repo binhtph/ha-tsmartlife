@@ -78,7 +78,7 @@
         "name": "Cloud connection"
       },
       "refrigerator_door": {
-        "name": "Refrigerator door"
+        "name": "Refrigerator doors"
       },
       "freezer_door": {
         "name": "Freezer door"
@@ -223,6 +223,9 @@
       },
       "raw_door_time_last_month": {
         "name": "Raw door time last month"
+      },
+      "average_power": {
+        "name": "Average power"
       }
     }
   }

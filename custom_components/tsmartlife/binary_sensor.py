@@ -38,8 +38,17 @@ class Indicator(LiveEntity, BinarySensorEntity):
         super().__init__(entry, key)
         if key in DOORS:
             self._attr_device_class = BinarySensorDeviceClass.DOOR
+            if key in ("flex_zone_door", "freezer_door"):
+                self._attr_entity_registry_enabled_default = False
         elif key in FEATURES or key in ("smart_mode", "energy_saving_mode"):
             self._attr_entity_registry_enabled_default = False
+
+    @property
+    def suggested_object_id(self):
+        """Keep the original singular suffix even with the plural display name."""
+        if self.key == "refrigerator_door":
+            return self.key
+        return super().suggested_object_id
 
     @property
     def is_on(self):

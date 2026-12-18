@@ -1,10 +1,30 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.11 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên và tài khoản TSmartLife đã liên kết tủ. Home Assistant cài thư viện Python `midea-lan==2026.12.0` cho phần giao tiếp cloud. Có thể chạy độc lập hoặc song song với tích hợp Midea AC LAN.
+Bản thử nghiệm 0.1.12 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên và tài khoản TSmartLife đã liên kết tủ. Home Assistant cài thư viện Python `midea-lan==2026.12.0` cho phần giao tiếp cloud. Có thể chạy độc lập hoặc song song với tích hợp Midea AC LAN.
 
-## Nâng cấp lên 0.1.11
+## Nâng cấp lên 0.1.12
 
 Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant. Giữ nguyên tài khoản và các cảm biến hiện có. Mở **Settings → Devices & services → Toshiba TSmartLife → Configure**. **Dùng Midea AC LAN dự phòng khi cloud thiếu trạng thái** mặc định tắt, kể cả khi nâng cấp. Để so sánh hai tích hợp, giữ tùy chọn này tắt. Nhiệt độ từng lấy từ LAN có thể chuyển thành **Unavailable** nếu cloud chưa có dữ liệu. Việc này không ảnh hưởng đến thiết bị Midea AC LAN.
+
+### Cửa và Entity ID
+
+Hai cửa trên cùng kích hoạt **Refrigerator doors** trên tủ đã thử. Entity ID cũ vẫn có đuôi `_refrigerator_door`. Khi mở riêng từng cửa dưới, cả hai tích hợp đều chưa ghi nhận tín hiệu mở. Điều này chưa xác định được phần cứng bên trong tủ.
+
+Khi đăng ký mới trên 310A0792, **Freezer door** và **Flex zone door** mặc định tắt. Hai trường chẩn đoán **CA · Power consumption high/low** tiếp tục mặc định tắt. HA giữ các Entity ID và lựa chọn bật/tắt đã lưu. Muốn ẩn các trường đã bật từ bản trước, vào **Settings → Devices & services → Entities** và lọc theo Toshiba TSmartLife. Các cảm biến đếm lượt mở, thời gian, nhiệt độ và kWh vẫn hoạt động độc lập.
+
+### Dùng Powercalc chỉ với dữ liệu TSmartLife
+
+**Average power** (W) xuất hiện trên 310A0792 khi bật báo cáo điện. Cloud cung cấp kWh theo kỳ. Công suất này là trung bình tính từ báo cáo, không thể hiện công suất máy nén tức thời. Tích hợp dùng lại báo cáo điện khoảng 30 phút một lần. Việc cập nhật cửa không gọi thêm báo cáo để tính W.
+
+- Khi đủ dữ liệu, lấy tổng kWh hôm qua và hôm nay nhân 1.000 rồi chia cho số giờ từ 0 giờ hôm qua đến lúc lấy báo cáo theo giờ HA. Khoảng dài này giúp giảm dao động do ứng dụng làm tròn kWh. Ví dụ, 1,1 kWh hôm qua và 0,5 kWh đến 12 giờ hôm nay cho 44,44 W trong 36 giờ.
+- Nếu thiếu hôm nay, dùng riêng hôm qua. Nếu thiếu hôm qua, dùng kWh tuần trước chia cho 168 giờ rồi nhân 1.000. Thiếu cả hai thì cảm biến báo `unavailable`. Xem cơ sở tính trong `basis`, `energy_kwh`, `window_hours` và `sampled_at`.
+- Trong **Powercalc → Configure**, sửa mục **Daily energy** hiện có để giữ ID và lịch sử. Chọn **W**, để trống **On time** cho cả ngày, giữ chu kỳ 60 giây. Chọn **Template**, thay công thức cũ bằng dòng dưới, đổi ID ví dụ theo cảm biến **Average power** trên thiết bị của bạn.
+
+```jinja
+{{ states('sensor.tsmartlife_310a0792_1234_average_power') }}
+```
+
+Không cần helper đếm cửa, nhiệt độ phòng, giá trị bù hoặc thao tác chốt số. Kiểm tra dashboard và automation khác trước khi ngừng dùng các helper cũ. Powercalc tích lũy lại từ W trung bình nên kWh theo ngày có thể khác app. Dùng một nguồn kWh TSmartLife cho Energy Dashboard, tránh cộng thêm điện năng Powercalc của cùng tủ.
 
 ## Kiểm tra nguồn dữ liệu trên 310A0792
 
@@ -96,7 +116,7 @@ Xem cảm biến **Trạng thái báo cáo điện năng** và thuộc tính `re
 | empty, connection_error | Thiếu dữ liệu hoặc yêu cầu thất bại. Tích hợp thử lại ở kỳ tiếp theo. |
 | disabled | Đã tắt tính năng thử nghiệm khi cài đặt. |
 
-Các trường chưa có dữ liệu hiển thị unavailable. Cảm biến số lượt và số giây mở cửa chỉ hoạt động nếu báo cáo hợp lệ trả về các trường tương ứng. Các giá trị được đọc từ cloud, không sử dụng số ước tính Powercalc. Chưa có chức năng tự động chốt số Powercalc.
+Các trường chưa có dữ liệu hiển thị unavailable. Cảm biến số lượt và số giây mở cửa chỉ hoạt động nếu báo cáo hợp lệ trả về các trường tương ứng. Các giá trị được đọc từ cloud, không sử dụng số ước tính Powercalc.
 
 Trong **Settings → Devices & services → Toshiba TSmartLife**, chọn **⋮ → Download diagnostics**. Khi báo lỗi, cung cấp phiên bản HA, mã báo cáo, các nhãn chẩn đoán và phần `response_shape`. Giữ riêng mật khẩu, token, số serial và mã thiết bị.
 

@@ -3,7 +3,7 @@
 import asyncio
 import shutil
 import tempfile
-from datetime import date
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -89,6 +89,8 @@ async def run(config_dir: str) -> None:
                     "freezer_door_state": "on",
                     "holiday_mode": "off",
                     "fast_cold_minute": "15",
+                    "power_consumption_high": 0,
+                    "power_consumption_low": 0,
                     "freezing_sensor_error": "no",
                     "accessToken": "NEVER_EXPORT",
                 }
@@ -104,7 +106,6 @@ async def run(config_dir: str) -> None:
             )
             assert hass.states.get(temp).attributes["status_method"] == "lua"
             for key, expected in (
-                ("freezer_door", "on"),
                 ("refrigerator_door", "off"),
                 ("holiday_mode", "off"),
             ):
@@ -112,6 +113,20 @@ async def run(config_dir: str) -> None:
                     "binary_sensor", "tsmartlife", "1234_" + key
                 )
                 assert hass.states.get(eid).state == expected
+            for domain, key in (
+                ("binary_sensor", "freezer_door"),
+                ("binary_sensor", "flex_zone_door"),
+                ("sensor", "ca_power_consumption_high"),
+                ("sensor", "ca_power_consumption_low"),
+            ):
+                eid = registry.async_get_entity_id(domain, "tsmartlife", "1234_" + key)
+                assert eid and registry.async_get(eid).disabled_by == "integration", key
+                assert hass.states.get(eid) is None
+            original_id = registry.async_get_entity_id(
+                "binary_sensor", "tsmartlife", "1234_refrigerator_door"
+            )
+            assert original_id.endswith("_refrigerator_door"), original_id
+            assert hass.states.get(original_id).name.endswith("Refrigerator doors")
             assert registry.async_get_entity_id(
                 "sensor", "tsmartlife", "1234_ca_fast_cold_minute"
             )
@@ -131,6 +146,7 @@ async def run(config_dir: str) -> None:
             door = registry.async_get_entity_id(
                 "binary_sensor", "tsmartlife", "1234_refrigerator_door"
             )
+            assert door == original_id
             calls = cloud.request_signed_proxy.await_count
             for value in ("on", "off"):
                 cloud._api_request.return_value["status"]["storage_door_state"] = value
@@ -180,8 +196,12 @@ async def run(config_dir: str) -> None:
             ]
             entry.runtime_data._next_report = 0
             with patch("custom_components.tsmartlife.dt_util") as local_clock:
-                local_clock.now.return_value.date.return_value = date(2026, 12, 18)
+                local_clock.now.return_value = datetime(2026, 12, 18, 12, tzinfo=UTC)
                 await entry.runtime_data.async_refresh()
+                sampled = entry.runtime_data.average_power
+                local_clock.now.return_value = datetime(2026, 12, 18, 12, 5, tzinfo=UTC)
+                await entry.runtime_data.async_refresh()
+                assert entry.runtime_data.average_power is sampled
             await hass.async_block_till_done()
             week = registry.async_get_entity_id(
                 "sensor", "tsmartlife", "1234_energy_week"
@@ -207,6 +227,13 @@ async def run(config_dir: str) -> None:
             assert reading("energy_month").attributes["measurement_method"] == "unknown"
             assert float(reading("energy_year").state) == 407.8
             assert float(reading("energy_today").state) == 0.5
+            power = reading("average_power")
+            assert power.entity_id.endswith("_average_power")
+            assert power.attributes["unit_of_measurement"] == "W"
+            assert power.attributes["data_source"] == "tsmartlife_cloud"
+            assert power.attributes["window_hours"] == 36
+            assert power.attributes["basis"] == "yesterday_and_today"
+            assert abs(float(power.state) - 44.444) < 0.01
             assert int(reading("door_open_count_week").state) == 27
             assert reading("door_open_duration_week").state == "unavailable"
             from custom_components.tsmartlife.diagnostics import (
@@ -270,6 +297,7 @@ async def run(config_dir: str) -> None:
             assert float(hass.states.get(week).state) == 6.6
             assert float(reading("door_open_duration_week").state) == 120.0
             assert reading("energy_month").state == "unavailable"
+            assert reading("average_power").attributes["basis"] == "last_week"
             assert hass.states.get(week).attributes["unit_of_measurement"] == "kWh"
             assert hass.states.get(status).state == "available"
             form = await options.async_init(entry.entry_id)
@@ -301,6 +329,7 @@ async def run(config_dir: str) -> None:
             snapshot = entry.runtime_data.data
             assert snapshot.query_code == 1306
             assert snapshot.report.status == "rejected"
+            assert reading("average_power").state == "unavailable"
             assert snapshot.report.code == "10004"
 
             diag = await async_get_config_entry_diagnostics(hass, entry)

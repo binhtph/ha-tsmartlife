@@ -78,7 +78,7 @@
         "name": "Kết nối cloud"
       },
       "refrigerator_door": {
-        "name": "Cửa ngăn mát"
+        "name": "Hai cửa ngăn mát"
       },
       "freezer_door": {
         "name": "Cửa ngăn đông"
@@ -223,6 +223,9 @@
       },
       "raw_door_time_last_month": {
         "name": "Thời gian mở cửa gốc tháng trước"
+      },
+      "average_power": {
+        "name": "Công suất trung bình"
       }
     }
   }

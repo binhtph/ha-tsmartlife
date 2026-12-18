@@ -6,7 +6,7 @@ import json
 import sys
 import unittest
 import zipfile
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock, Mock
@@ -25,6 +25,7 @@ from tsmartlife_client_test.client import (
     temperatures,
 )
 from tsmartlife_client_test.plugin import analyze, inspect_plugin
+from tsmartlife_client_test.power import average_power
 from tsmartlife_client_test.report import (
     match_door_unit,
     match_week_divisor,
@@ -39,6 +40,33 @@ from tsmartlife_client_test.status import (
     poll_seconds,
     valid_value,
 )
+
+
+class CloudWatts(unittest.TestCase):
+    now = datetime(2026, 12, 18, 12, tzinfo=UTC)
+
+    def test_daily_records_only(self):
+        values = {"energy_yesterday": 1.1, "energy_today": 0.5, "energy_last_week": 8.7}
+        sample = average_power(values, self.now)
+        self.assertEqual((sample.watts, sample.hours), (44.444, 36))
+        self.assertEqual(sample.basis, "yesterday_and_today")
+        self.assertEqual(sample.sampled_at, self.now)
+
+    def test_midnight_and_missing_today(self):
+        values = {"energy_yesterday": 1.2, "energy_today": 0}
+        self.assertEqual(average_power(values, self.now.replace(hour=0)).watts, 50)
+        del values["energy_today"]
+        self.assertEqual(average_power(values, self.now).watts, 50)
+
+    def test_first_day_fallback(self):
+        sample = average_power({"energy_today": 0, "energy_last_week": 8.7}, self.now)
+        self.assertEqual((sample.basis, sample.watts), ("last_week", 51.786))
+
+    def test_unknown_is_not_zero(self):
+        for bad in ({}, {"energy_today": 0.5}, {"energy_last_week": -1},
+                    {"energy_yesterday": float("nan")}, {"energy_last_week": 1e308}):
+            self.assertIsNone(average_power(bad, self.now))
+        self.assertEqual(average_power({"energy_yesterday": 0}, self.now).watts, 0)
 
 
 class DoorPolling(unittest.TestCase):

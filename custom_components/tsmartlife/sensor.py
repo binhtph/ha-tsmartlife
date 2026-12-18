@@ -10,6 +10,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import (
     EntityCategory,
     UnitOfEnergy,
+    UnitOfPower,
     UnitOfTemperature,
     UnitOfTime,
 )
@@ -34,6 +35,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         watch_telemetry(entry, async_add_entities, OptionalSensor)
     entities.append(ReportStatus(entry, "report_status"))
     if entry.data[CONF_REPORT]:
+        if entry.data[CONF_MODEL] == "310A0792":
+            entities.append(CloudAveragePower(entry, "average_power"))
         entities.extend(Reading(entry, f"energy_{period}") for period in PERIODS)
         entities.append(Reading(entry, "door_open_count_today"))
         entities.append(Reading(entry, "door_open_duration_today"))
@@ -48,6 +51,43 @@ async def async_setup_entry(hass, entry, async_add_entities):
                 )
             )
     async_add_entities(entities)
+
+
+class CloudAveragePower(RefrigeratorEntity, SensorEntity):
+    """Report-derived mean, independent of live status and LAN entities."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 2
+
+    @property
+    def suggested_object_id(self):
+        return "average_power"
+
+    @property
+    def available(self):
+        return super().available and self.coordinator.average_power is not None
+
+    @property
+    def native_value(self):
+        reading = self.coordinator.average_power
+        return reading.watts if reading is not None else None
+
+    @property
+    def extra_state_attributes(self):
+        attrs = {
+            "data_source": "tsmartlife_cloud",
+            "measurement_method": "average_from_kwh",
+        }
+        if self.coordinator.last_update_success and (reading := self.coordinator.average_power):
+            attrs.update(
+                basis=reading.basis,
+                window_hours=reading.hours,
+                energy_kwh=reading.energy_kwh,
+                sampled_at=reading.sampled_at.isoformat(),
+            )
+        return attrs
 
 
 class OptionalSensor(TelemetryEntity, SensorEntity):

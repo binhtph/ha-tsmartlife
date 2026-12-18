@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_WEEK_DIVISOR,
     DOMAIN,
 )
+from .power import AveragePower, average_power
 from .status import poll_seconds
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
@@ -70,10 +71,12 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
         self.enable_report = entry.data[CONF_REPORT]
         self._report_day = None
         self._next_report = 0.0
+        self.average_power: AveragePower | None = None
 
     async def _async_update_data(self) -> Snapshot:
         try:
-            today = dt_util.now().date()
+            sampled_at = dt_util.now()
+            today = sampled_at.date()
             previous = None
             if (
                 self.data
@@ -91,6 +94,9 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
             if previous is None:
                 self._next_report = time.monotonic() + 30 * 60
                 self._report_day = today
+                # Do not extend the averaging interval when reusing cached kWh.
+                if self._target and self.enable_report:
+                    self.average_power = average_power(snapshot.report.values, sampled_at)
             self.update_interval = timedelta(
                 seconds=poll_seconds(self._target, snapshot.live, self.status_poll)
             )
