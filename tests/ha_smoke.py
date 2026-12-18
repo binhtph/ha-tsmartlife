@@ -47,6 +47,18 @@ async def run(config_dir: str) -> None:
             entry = done["result"]
             assert entry.state == ConfigEntryState.LOADED, entry.state
             registry = entity_registry.async_get(hass)
+            button = registry.async_get_entity_id(
+                "button", "tsmartlife", "1234_inspect_plugin"
+            )
+            assert button
+            with patch(
+                "custom_components.tsmartlife.button.analyze",
+                return_value={"status": "no_matches"},
+            ):
+                await hass.services.async_call(
+                    "button", "press", {"entity_id": button}, blocking=True
+                )
+            assert entry.runtime_data.plugin_analysis["status"] == "no_matches"
             energy = registry.async_get_entity_id(
                 "sensor", "tsmartlife", "1234_energy_year"
             )

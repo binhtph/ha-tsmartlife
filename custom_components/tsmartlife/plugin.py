@@ -1,0 +1,199 @@
+"""Inspect a model-specific overseas plugin locally. Never execute plugin code."""
+
+import asyncio
+import hashlib
+import io
+import re
+import zipfile
+import zlib
+
+from yarl import URL
+
+from .client import API_ERRORS, Client, CloudUnavailable, LoginError
+
+MAX_ARCHIVE = 24 * 1024 * 1024
+MAX_TEXT = 48 * 1024 * 1024
+VENDORS = (
+    "appsmb.com",
+    "midea.com",
+    "toshiba-lifestyle.com",
+    "midea.net",
+    "midea.com.cn",
+    "msmartlife.com",
+    "smartmidea.net",
+)
+ENERGY = re.compile(
+    r"energy|electric|elecStat|elecReport|queryElec|powerconsum|consum|kwh|powerstat|powerreport|powerusage|powercost|powerdata|dianliang|耗电|电量|能耗|điện tiêu thụ",
+    re.IGNORECASE,
+)
+PATH = re.compile(
+    r"""(?<=[\x22'/=\x60])/?[a-zA-Z0-9_-]{1,40}(?:/[a-zA-Z0-9_.-]{1,48}){1,9}(?=[\x22'?\x60])"""
+)
+FIELD = re.compile(
+    r"""(?<![A-Za-z0-9_])[a-zA-Z_][a-zA-Z0-9_]{2,55}(?=\s*[\x22']?\s*[:(,}\]])"""
+)
+SENSITIVE = re.compile(
+    r"token|secret|passw|login|auth|cookie|session|account|credential|[0-9]{6}|[a-f0-9]{16}",
+    re.IGNORECASE,
+)
+PARAM = re.compile(
+    r"^(?:applianceId|deviceId|type|date|startDate|endDate|queryType|startTime|endTime|reportType|timeType|unit|month|year|week|day|granularity|period|timezone)$",
+    re.IGNORECASE,
+)
+
+
+def _inspect(text, paths, fields):
+    text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\"", '"')
+    if not ENERGY.search(text):
+        return
+    for match in PATH.finditer(text):
+        path = match.group()
+        if SENSITIVE.search(path) or path.lower().endswith(
+            (".png", ".jpg", ".js", ".css", ".svg", ".html", ".json")
+        ):
+            continue
+        context = text[max(0, match.start() - 320) : match.end() + 460]
+        if not ENERGY.search(context):
+            continue
+        if not ENERGY.search(path) and not re.search(
+            r"/(?:api|v\d+|report|data|statistics)(?:/|$)", path, re.IGNORECASE
+        ):
+            continue
+        if path not in paths and len(paths) >= 45:
+            continue
+        names = paths.setdefault(path, set())
+        names.update(name for name in FIELD.findall(context) if PARAM.fullmatch(name))
+    for match in FIELD.finditer(text):
+        name = match.group()
+        if len(fields) < 60 and ENERGY.search(name) and not SENSITIVE.search(name):
+            fields.add(name)
+
+
+def inspect_plugin(blob: bytes) -> dict:
+    """Bound decompression and return symbols only, even for a malformed ZIP."""
+    if not blob or len(blob) > MAX_ARCHIVE:
+        return {"status": "invalid_size"}
+    result = {"sha256": hashlib.sha256(blob).hexdigest(), "bytes": len(blob)}
+    paths, fields = {}, set()
+    count, remaining = 0, MAX_TEXT
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as package:
+            if len(package.filelist) > 4096:
+                return {**result, "status": "too_many_files"}
+            for member in package.infolist():
+                if not member.filename.lower().endswith(
+                    (
+                        ".js",
+                        ".jsbundle",
+                        ".bundle",
+                        ".html",
+                        ".json",
+                        ".lua",
+                        ".mjs",
+                        ".weex",
+                    )
+                ):
+                    continue
+                if member.file_size > remaining:
+                    return {**result, "status": "text_limit"}
+                with package.open(member) as file:
+                    content = file.read(remaining + 1)
+                remaining -= len(content)
+                if remaining < 0:
+                    return {**result, "status": "text_limit"}
+                _inspect(content.decode("utf-8", "replace"), paths, fields)
+                count += 1
+    except (
+        zipfile.BadZipFile,
+        RuntimeError,
+        ValueError,
+        OSError,
+        EOFError,
+        zlib.error,
+    ):
+        return {**result, "status": "unreadable_archive"}
+    return {
+        **result,
+        "status": "candidates" if paths or fields else "no_matches",
+        "files_checked": count,
+        "paths": [
+            {"path": p, "nearby_parameters": sorted(paths[p])}
+            for p in sorted(paths, key=lambda p: (not bool(ENERGY.search(p)), p))
+        ],
+        "energy_names": sorted(fields),
+    }
+
+
+async def analyze(client: Client, appliance_id: int, session, run_local) -> dict:
+    """Reuse the authenticated model lookup from midea-lan 2026.12.0.
+
+    The library's download_plugin writes to a server-supplied filename and
+    has no size limit. Use the same metadata call and stream into memory.
+    """
+    stage = "account"
+    try:
+        async with asyncio.timeout(90):
+            fridge = (await client.discover()).get(appliance_id)
+            if fridge is None or not re.fullmatch("[A-Za-z0-9]{8}", fridge.model):
+                return {"status": "model_unavailable"}
+            stage = "metadata"
+            cloud = client.cloud
+            data = cloud._make_general_data()
+            data.update(
+                {
+                    "clientVersion": "0",
+                    "applianceList": [
+                        {
+                            "appModel": fridge.model,
+                            "appType": "0xca",
+                            "modelNumber": "0",
+                        }
+                    ],
+                }
+            )
+            meta = await cloud._api_request(
+                endpoint="/v1/plugin/update/overseas/get", data=data
+            )
+            if not meta or not meta.get("result"):
+                return {"status": "no_plugin", "metadata_code": cloud.last_api_code}
+            matches = [
+                item
+                for item in meta["result"]
+                if isinstance(item, dict)
+                and item.get("appModel", fridge.model) == fridge.model
+            ]
+            if len(matches) != 1 or not isinstance(matches[0].get("url"), str):
+                return {"status": "ambiguous_metadata"}
+            url = URL(matches[0]["url"], encoded=True)
+            host = url.raw_host or ""
+            if (
+                url.scheme != "https"
+                or url.port != 443
+                or url.user is not None
+                or url.password is not None
+                or not any(host == v or host.endswith("." + v) for v in VENDORS)
+            ):
+                suffix = ".".join(host.lower().split(".")[-2:])
+                return {
+                    "status": "untrusted_download",
+                    "domain_suffix": suffix
+                    if re.fullmatch(r"[a-z-]{2,30}\.[a-z]{2,12}", suffix)
+                    else None,
+                    "scheme": url.scheme
+                    if url.scheme in {"http", "https"}
+                    else "other",
+                }
+            stage = "download"
+            async with session.get(url, allow_redirects=False, timeout=35) as response:
+                if response.status != 200:
+                    return {"status": "download_failed", "http_status": response.status}
+                if response.content_length and response.content_length > MAX_ARCHIVE:
+                    return {"status": "invalid_size"}
+                blob = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    if len(blob) + len(chunk) > MAX_ARCHIVE:
+                        return {"status": "invalid_size"}
+                    blob.extend(chunk)
+    except (CloudUnavailable, LoginError, *API_ERRORS):
+        return {"status": stage + "_failed"}
+    return await run_local(inspect_plugin, bytes(blob))

@@ -17,6 +17,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "report_path": REPORT_PATH,
         "report_status": snapshot.report.status,
         "report_code": snapshot.report.code,
+        "plugin_analysis": coordinator.plugin_analysis,
         "response_shape": snapshot.report.shape,
         "received_fields": sorted(snapshot.report.values),
     }

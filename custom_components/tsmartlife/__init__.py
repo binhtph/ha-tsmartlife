@@ -14,7 +14,7 @@ from midealan.cloud import get_midea_cloud
 from .client import Client, CloudUnavailable, LoginError, Snapshot
 from .const import CONF_APPLIANCE, CONF_REPORT, DOMAIN
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -42,6 +42,7 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
             update_interval=timedelta(minutes=30),
         )
         self.client = client
+        self.plugin_analysis = {"status": "not_requested"}
         self.appliance_id = entry.data[CONF_APPLIANCE]
         self.enable_report = entry.data[CONF_REPORT]
 

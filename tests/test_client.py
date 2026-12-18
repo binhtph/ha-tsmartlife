@@ -1,8 +1,11 @@
 """Cloud and packet tests. No appliance credentials or network required."""
 
+import asyncio
+import io
 import json
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock, Mock
@@ -20,7 +23,61 @@ from tsmartlife_client_test.client import (
     LoginError,
     temperatures,
 )
+from tsmartlife_client_test.plugin import analyze, inspect_plugin
 from tsmartlife_client_test.report import parse_report
+
+
+class PluginTest(unittest.IsolatedAsyncioTestCase):
+    async def test_analysis(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "plugin.js",
+                'fetch("/v1/api/energyReport",{applianceId:123456789,token:"secret",unit:"kWh"})',
+            )
+        client = Mock(spec=Client)
+        client.discover = AsyncMock(return_value={1: Mock(model="310A0792")})
+        client.cloud = Mock()
+        client.cloud._make_general_data.return_value = {}
+        client.cloud._api_request = AsyncMock(
+            return_value={"result": [{"url": "https://cdn.appsmb.com/plugin.zip"}]}
+        )
+        session = Mock()
+
+        async def chunks(size):
+            yield content.getvalue()
+
+        response = Mock(status=200, content_length=len(content.getvalue()))
+        response.content.iter_chunked = chunks
+        session.get.return_value = AsyncMock()
+        session.get.return_value.__aenter__.return_value = response
+        result = await analyze(client, 1, session, asyncio.to_thread)
+        self.assertEqual(result["status"], "candidates")
+        self.assertEqual(result["paths"][0]["path"], "/v1/api/energyReport")
+        self.assertIn("applianceId", result["paths"][0]["nearby_parameters"])
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("123456789", json.dumps(result))
+        self.assertEqual(
+            client.cloud._api_request.await_args.kwargs["data"]["applianceList"][0][
+                "appModel"
+            ],
+            "310A0792",
+        )
+        client.cloud._api_request.return_value = {
+            "result": [{"url": "https://appsmb.com.example.org/file"}]
+        }
+        self.assertEqual(
+            (await analyze(client, 1, session, asyncio.to_thread))["status"],
+            "untrusted_download",
+        )
+        session.get.assert_called_once()
+
+    def test_empty(self):
+        self.assertEqual(inspect_plugin(b"test")["status"], "unreadable_archive")
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr("no.js", 'url="/v1/api/other"')
+        self.assertEqual(inspect_plugin(content.getvalue())["status"], "no_matches")
 
 
 def ca_frame():
