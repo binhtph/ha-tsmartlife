@@ -33,16 +33,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Xác nhận điện năng tuần",
-        "description": "Số gốc từ cloud · tuần này **{current}**, tuần trước **{previous}**. Số chia đã lưu · {divisor}.\n\nNhập số kWh lũy kế ở thẻ Tuần của TSmartLife khi cả hai bên đã cập nhật cùng kỳ và có số dương. Nếu chưa thấy số, hãy thử lại sau lần cập nhật tiếp theo. Tích hợp chỉ lưu hệ số quy đổi.",
+        "title": "Báo cáo điện năng và mở cửa",
+        "description": "Số gốc tuần này **{current}**, tuần trước **{previous}**. Số chia **{divisor}**. Đơn vị thời gian gốc **{door_unit}**.\n\nGiữ trống ô kWh nếu số tuần đã đúng. Để tính thời gian mở cửa, nhập độ chênh lệch số phút giữa hai tuần trong TSmartLife → Tuần → Xu hướng. Nhập số dương, dù tăng hay giảm. Chỉ lưu hệ số và đơn vị.",
         "data": {
-          "app_week_kwh": "Lũy kế tuần này trên TSmartLife (kWh)",
-          "clear_week": "Xóa hệ số quy đổi đã lưu"
+          "app_week_kwh": "Lũy kế tuần này trên TSmartLife (kWh, tùy chọn)",
+          "clear_week": "Đặt lại số chia điện năng về 1",
+          "door_delta_minutes": "Chênh lệch thời gian mở cửa giữa hai tuần (phút, tùy chọn)",
+          "clear_door": "Xóa đơn vị thời gian mở cửa đã xác nhận",
+          "extended_reports": "Thử đọc thêm báo cáo tháng và năm"
         }
       }
     },
     "error": {
-      "week_mismatch": "Số liệu chưa khớp. Kiểm tra đúng tuần, đợi hai bên cập nhật rồi nhập giá trị từ 0,1 kWh trở lên."
+      "week_mismatch": "Số liệu chưa khớp. Kiểm tra cùng tuần và nhập số từ 0,1 kWh trở lên.",
+      "door_mismatch": "Chưa xác định được đơn vị. Kiểm tra đúng chênh lệch ở thẻ Tuần và nhập từ 0,1 phút trở lên."
     },
     "abort": {
       "no_week_report": "Cần bật báo cáo điện năng trên tủ hỗ trợ báo cáo tuần."
@@ -99,6 +103,15 @@
           "route_unavailable": "Đường dẫn báo cáo không khả dụng (40404)",
           "connection_error": "Lỗi kết nối báo cáo"
         }
+      },
+      "energy_last_week": {
+        "name": "Điện năng tuần trước"
+      },
+      "door_open_count_week": {
+        "name": "Số lần mở cửa tuần này"
+      },
+      "door_open_duration_week": {
+        "name": "Thời gian mở cửa tuần này"
       }
     }
   }

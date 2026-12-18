@@ -17,8 +17,9 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .const import CONF_APPLIANCE, CONF_REPORT, PERIODS, REPORT_STATES
+from .const import CONF_APPLIANCE, CONF_MODEL, CONF_REPORT, PERIODS, REPORT_STATES
 from .entity import RefrigeratorEntity
+from .report import REPORT_TYPES
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -31,6 +32,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entities.extend(Reading(entry, f"energy_{period}") for period in PERIODS)
         entities.append(Reading(entry, "door_open_count_today"))
         entities.append(Reading(entry, "door_open_duration_today"))
+        if entry.data[CONF_MODEL] in REPORT_TYPES:
+            entities.extend(
+                Reading(entry, key)
+                for key in (
+                    "energy_last_week",
+                    "door_open_count_week",
+                    "door_open_duration_week",
+                )
+            )
     async_add_entities(entities)
 
 
@@ -44,15 +54,18 @@ class Reading(RefrigeratorEntity, SensorEntity):
         if key.startswith("energy_"):
             self._attr_device_class = SensorDeviceClass.ENERGY
             self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
-            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+            if key != "energy_last_week":
+                self._attr_state_class = SensorStateClass.TOTAL_INCREASING
         elif key.endswith("_temp"):
             self.lan_id = f"sensor.{entry.data[CONF_APPLIANCE]}_{key}"
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
             self._attr_state_class = SensorStateClass.MEASUREMENT
-        elif key == "door_open_duration_today":
+        elif key.startswith("door_open_duration_"):
             self._attr_device_class = SensorDeviceClass.DURATION
             self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
+        elif key == "door_open_count_week":
+            self._attr_icon = "mdi:door-open"
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -123,6 +136,16 @@ class ReportStatus(RefrigeratorEntity, SensorEntity):
             "report_code": snapshot.report.code,
             "report_type": self.coordinator.client.report_type_trial,
             "weekly_divisor": self.coordinator.client.week_divisor or None,
+            "door_time_unit": self.coordinator.client.door_unit,
+            "extended_reports": self.coordinator.client.extended,
+            **{
+                f"{name}_report_status": detail.status
+                for name, detail in snapshot.report.extras.items()
+            },
+            **{
+                f"{name}_report_code": detail.code
+                for name, detail in snapshot.report.extras.items()
+            },
             **snapshot.report.week_raw,
             "received_fields": sorted(snapshot.report.values),
             "temperature_query": snapshot.query_status,

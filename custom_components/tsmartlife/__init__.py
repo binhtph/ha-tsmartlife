@@ -9,10 +9,19 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 from midealan.cloud import get_midea_cloud
 
 from .client import Client, CloudUnavailable, LoginError, Snapshot
-from .const import CONF_APPLIANCE, CONF_REPORT, CONF_WEEK_DIVISOR, DOMAIN
+from .const import (
+    CONF_APPLIANCE,
+    CONF_DOOR_UNIT,
+    CONF_EXTENDED,
+    CONF_REPORT,
+    CONF_WEEK_DIVISOR,
+    DEFAULT_WEEK_DIVISOR,
+    DOMAIN,
+)
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 _LOGGER = logging.getLogger(__name__)
@@ -42,14 +51,20 @@ class Coordinator(DataUpdateCoordinator[Snapshot]):
             update_interval=timedelta(minutes=30),
         )
         self.client = client
-        self.client.week_divisor = entry.options.get(CONF_WEEK_DIVISOR, 0)
+        self.client.week_divisor = entry.options.get(
+            CONF_WEEK_DIVISOR, DEFAULT_WEEK_DIVISOR
+        )
+        self.client.door_unit = entry.options.get(CONF_DOOR_UNIT)
+        self.client.extended = entry.options.get(CONF_EXTENDED, True)
         self.plugin_analysis = {"status": "not_requested"}
         self.appliance_id = entry.data[CONF_APPLIANCE]
         self.enable_report = entry.data[CONF_REPORT]
 
     async def _async_update_data(self) -> Snapshot:
         try:
-            return await self.client.read(self.appliance_id, self.enable_report)
+            return await self.client.read(
+                self.appliance_id, self.enable_report, today=dt_util.now().date()
+            )
         except LoginError:
             raise ConfigEntryAuthFailed("TSmartLife sign-in rejected") from None
         except CloudUnavailable:

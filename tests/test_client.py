@@ -6,6 +6,7 @@ import json
 import sys
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 from unittest.mock import AsyncMock, Mock
@@ -24,7 +25,11 @@ from tsmartlife_client_test.client import (
     temperatures,
 )
 from tsmartlife_client_test.plugin import analyze, inspect_plugin
-from tsmartlife_client_test.report import match_week_divisor, parse_report
+from tsmartlife_client_test.report import (
+    match_door_unit,
+    match_week_divisor,
+    parse_report,
+)
 
 
 class PluginTest(unittest.IsolatedAsyncioTestCase):
@@ -281,19 +286,76 @@ class Reports(unittest.TestCase):
         self.assertEqual(parse_report(response, 123).status, "unrecognized")
         report = parse_report(response, 123, week_divisor=0)
         self.assertEqual(report.status, "needs_confirmation")
-        self.assertEqual(report.values, {})
+        self.assertEqual(report.values, {"door_open_count_week": 15})
         self.assertEqual(report.week_raw, data)
         self.assertNotIn("SECRET", repr(report))
         self.assertNotIn("6400", repr(report.shape))
         for code in (0, "0"):
             response["code"] = code
             result = parse_report(response, 123, week_divisor=1000)
-            self.assertEqual(result.values, {"energy_week": 6.4})
+            self.assertEqual(
+                result.values,
+                {
+                    "energy_week": 6.4,
+                    "energy_last_week": 8.7,
+                    "door_open_count_week": 15,
+                },
+            )
             self.assertEqual(result.status, "available")
         response["data"]["applianceId"] = "999"
         self.assertEqual(parse_report(response, 123, week_divisor=1).week_raw, {})
         response["code"] = 10004
         self.assertEqual(parse_report(response, 123, week_divisor=1).week_raw, {})
+
+    def test_door_duration_requires_separate_unit(self):
+        data = {
+            "this_week_statistics": 6.6,
+            "this_week_doorOpenCount": 0,
+            "this_week_doorOpenTime": 120,
+            "last_week_doorOpenTime": 276,
+        }
+        report = parse_report({"code": 0, "data": data}, 123, week_divisor=1)
+        self.assertEqual(report.values, {"energy_week": 6.6, "door_open_count_week": 0})
+        self.assertEqual(match_door_unit(report.week_raw, "2,6"), "s")
+        self.assertEqual(match_door_unit(report.week_raw, "156"), "min")
+        for val in (None, 0, "nan", 1.2):
+            self.assertIsNone(match_door_unit(report.week_raw, val))
+        self.assertIsNone(match_door_unit({}, 2.6))
+        for unit, expected in (("ms", 0.12), ("s", 120), ("min", 7200)):
+            report = parse_report(
+                {"code": 0, "data": data}, 123, week_divisor=1, door_unit=unit
+            )
+            self.assertEqual(report.values["door_open_duration_week"], expected)
+
+    def test_daily_dates_only(self):
+        payload = {
+            "this_week_statistics": 6.6,
+            "dailyStatistics": [
+                {"date": "2026-12-17", "statistics": 1.1},
+                {"date": "20261218", "energyWh": 500},
+                {"date": "20261218", "statistics": 3, "applianceId": "other"},
+            ],
+        }
+
+        def read():
+            return parse_report(
+                {"code": 0, "data": payload},
+                123,
+                week_divisor=1,
+                today=date(2026, 12, 18),
+            )
+
+        self.assertEqual(read().values["energy_today"], 0.5)
+        payload["2026-12-18"] = 0.7
+        self.assertNotIn("energy_today", read().values)
+        self.assertNotIn("2026-12-18", repr(read().shape))
+        payload.pop("dailyStatistics")
+        self.assertEqual(read().values["energy_today"], 0.7)
+        payload.pop("2026-12-18")
+        payload["days"] = [1, 2, 3, 4, 5, 6, 7]
+        self.assertNotIn("energy_today", read().values)
+        payload["this_day_statistics"] = 0
+        self.assertEqual(read().values["energy_today"], 0)
 
     def test_week_invalid_values_and_explicit_unit(self):
         for bad in (True, None, -0.5, "inf", "NaN"):
@@ -501,6 +563,8 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_weekly_refresh_continues_before_confirmation(self):
+        self.client.extended = False
+        self.client.week_divisor = 0
         self.cloud.request_signed_proxy.return_value = {
             "code": 0,
             "data": {"this_week_statistics": 6.4, "last_week_statistics": 8.7},
@@ -509,12 +573,94 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.report.status, "needs_confirmation")
         self.client.week_divisor = 1
         second = await self.client.read(123, True)
-        self.assertEqual(second.report.values, {"energy_week": 6.4})
+        self.assertEqual(
+            second.report.values, {"energy_week": 6.4, "energy_last_week": 8.7}
+        )
         self.assertEqual(self.cloud.request_signed_proxy.await_count, 2)
         self.assertEqual(
             self.cloud.request_signed_proxy.await_args.args[1],
             {"applianceId": "123", "type": 1},
         )
+
+    async def test_extended_periods_and_local_day(self):
+        self.cloud.request_signed_proxy.side_effect = [
+            {
+                "code": 0,
+                "data": {"this_week_statistics": 6.6, "last_week_statistics": 8.7},
+            },
+            {
+                "code": 0,
+                "data": {
+                    "this_month_statistics": 20500,
+                    "unit": "Wh",
+                    "days": {"20261218": 500},
+                },
+            },
+            {"code": 0, "data": {"this_year_statistics": 407.8}},
+        ]
+        report = (await self.client.read(123, True, today=date(2026, 12, 18))).report
+        self.assertEqual(
+            report.values,
+            {
+                "energy_week": 6.6,
+                "energy_last_week": 8.7,
+                "energy_month": 20.5,
+                "energy_year": 407.8,
+                "energy_today": 0.5,
+            },
+        )
+        self.assertEqual(
+            [c.args[1] for c in self.cloud.request_signed_proxy.await_args_list],
+            [{"applianceId": "123", "type": i} for i in (1, 2, 3)],
+        )
+
+    async def test_periods_isolated_and_wrong_scope_rejected(self):
+        week = {"code": 0, "data": {"this_week_statistics": 6.6}}
+        self.cloud.request_signed_proxy.side_effect = [
+            week,
+            {"code": 10004, "msg": "unsupported type"},
+            week,
+            {"code": 0, "data": {"this_week_statistics": 6.7}},
+        ]
+        for value in [6.6, 6.7]:
+            report = (await self.client.read(123, True)).report
+            self.assertEqual(report.values, {"energy_week": value})
+            self.assertEqual(report.extras["month"].status, "rejected")
+            self.assertEqual(report.extras["year"].status, "unrecognized")
+        self.assertEqual(self.cloud.request_signed_proxy.await_count, 4)
+
+    async def test_days_disagree_between_valid_periods(self):
+        self.cloud.request_signed_proxy.side_effect = [
+            {
+                "code": 0,
+                "data": {"this_week_statistics": 6.6, "this_day_statistics": 0.5},
+            },
+            {
+                "code": 0,
+                "data": {"this_month_statistics": 20.5, "today_statistics": 0.6},
+            },
+            {"code": 0, "data": {"this_year_statistics": 407.8, "todayKwh": 0.6}},
+        ]
+        report = (await self.client.read(123, True)).report
+        self.assertEqual(report.hints, ("conflicting_day",))
+        self.assertNotIn("energy_today", report.values)
+        self.assertEqual(report.values["energy_year"], 407.8)
+
+    async def test_timeout_and_extra_device_mismatch(self):
+        week = {"code": 0, "data": {"this_week_statistics": 6.6}}
+        self.cloud.request_signed_proxy.side_effect = [
+            week,
+            TimeoutError,
+            {"code": 0, "data": {"applianceId": "888", "this_year_statistics": 55}},
+            week,
+            {"code": 0, "data": {"this_month_statistics": 19.5}},
+        ]
+        a = (await self.client.read(123, True)).report
+        self.assertEqual(a.extras["month"].status, "connection_error")
+        self.assertEqual(a.extras["year"].status, "rejected")
+        self.assertEqual(a.values, {"energy_week": 6.6})
+        b = (await self.client.read(123, True)).report
+        self.assertEqual(b.values, {"energy_week": 6.6, "energy_month": 19.5})
 
     async def test_trial_does_not_imply_a_unit_or_period(self):
         self.cloud.request_signed_proxy.return_value = {

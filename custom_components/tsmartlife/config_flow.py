@@ -10,8 +10,17 @@ from homeassistant.helpers import selector
 
 from . import make_client
 from .client import Client, CloudUnavailable, Fridge, LoginError
-from .const import CONF_APPLIANCE, CONF_MODEL, CONF_REPORT, CONF_WEEK_DIVISOR, DOMAIN
-from .report import REPORT_TYPES, match_week_divisor
+from .const import (
+    CONF_APPLIANCE,
+    CONF_DOOR_UNIT,
+    CONF_EXTENDED,
+    CONF_MODEL,
+    CONF_REPORT,
+    CONF_WEEK_DIVISOR,
+    DEFAULT_WEEK_DIVISOR,
+    DOMAIN,
+)
+from .report import REPORT_TYPES, match_door_unit, match_week_divisor
 
 LOGIN_SCHEMA = vol.Schema(
     {
@@ -129,34 +138,51 @@ class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
         if not entry.data[CONF_REPORT] or REPORT_TYPES.get(entry.data[CONF_MODEL]) != 1:
             return self.async_abort(reason="no_week_report")
         options = dict(entry.options)
-        if user_input and user_input.get("clear_week"):
-            options.pop(CONF_WEEK_DIVISOR, None)
-            return self.async_create_entry(data=options)
         coordinator = getattr(entry, "runtime_data", None)
         raw = {}
         if coordinator and coordinator.last_update_success and coordinator.data:
             raw = coordinator.data.report.week_raw
         errors = {}
         if user_input is not None:
-            divisor = match_week_divisor(
-                raw.get("this_week_statistics"), user_input.get("app_week_kwh")
+            if user_input.get("clear_week"):
+                options.pop(CONF_WEEK_DIVISOR, None)
+            elif total := user_input.get("app_week_kwh"):
+                divisor = match_week_divisor(raw.get("this_week_statistics"), total)
+                if divisor is None:
+                    errors["app_week_kwh"] = "week_mismatch"
+                else:
+                    options[CONF_WEEK_DIVISOR] = divisor
+            if user_input.get("clear_door"):
+                options.pop(CONF_DOOR_UNIT, None)
+            elif minutes := user_input.get("door_delta_minutes"):
+                unit = match_door_unit(raw, minutes)
+                if unit is None:
+                    errors["door_delta_minutes"] = "door_mismatch"
+                else:
+                    options[CONF_DOOR_UNIT] = unit
+            options[CONF_EXTENDED] = user_input.get(
+                CONF_EXTENDED, options.get(CONF_EXTENDED, True)
             )
-            if divisor is not None:
-                options[CONF_WEEK_DIVISOR] = divisor
+            if not errors:
                 return self.async_create_entry(data=options)
-            errors["app_week_kwh"] = "week_mismatch"
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Optional("app_week_kwh"): selector.TextSelector(),
                     vol.Optional("clear_week", default=False): bool,
+                    vol.Optional("door_delta_minutes"): selector.TextSelector(),
+                    vol.Optional("clear_door", default=False): bool,
+                    vol.Required(
+                        CONF_EXTENDED, default=options.get(CONF_EXTENDED, True)
+                    ): bool,
                 }
             ),
             description_placeholders={
                 "current": str(raw.get("this_week_statistics", "—")),
                 "previous": str(raw.get("last_week_statistics", "—")),
-                "divisor": str(options.get(CONF_WEEK_DIVISOR, "—")),
+                "divisor": str(options.get(CONF_WEEK_DIVISOR, DEFAULT_WEEK_DIVISOR)),
+                "door_unit": options.get(CONF_DOOR_UNIT, "—"),
             },
             errors=errors,
         )

@@ -33,16 +33,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Confirm weekly energy",
-        "description": "Cloud totals before conversion · this week **{current}**, last week **{previous}**. Saved divisor · {divisor}.\n\nEnter the current Week total in kWh from TSmartLife when both readings are positive and cover the same dates. If the reading is missing or out of date, try again after the next refresh. Only the conversion factor is saved.",
+        "title": "Energy and door reports",
+        "description": "Raw weekly totals · this week **{current}**, last week **{previous}**. Energy divisor **{divisor}**. Door time unit **{door_unit}**.\n\nLeave kWh blank if the weekly reading matches. To enable door duration, enter the difference in minutes from TSmartLife → Week → Trends. Enter a positive number for either an increase or a decrease. Only conversion settings are saved.",
         "data": {
-          "app_week_kwh": "TSmartLife total this week (kWh)",
-          "clear_week": "Clear the saved conversion"
+          "app_week_kwh": "TSmartLife total this week (kWh, optional)",
+          "clear_week": "Reset the energy divisor to 1",
+          "door_delta_minutes": "Difference in door open time between weeks (minutes, optional)",
+          "clear_door": "Clear the confirmed door time unit",
+          "extended_reports": "Try additional monthly and yearly reports"
         }
       }
     },
     "error": {
-      "week_mismatch": "No match. Check the current week and wait for both readings to update. Enter a positive total of at least 0.1 kWh."
+      "week_mismatch": "Check the week and enter a matching total of at least 0.1 kWh.",
+      "door_mismatch": "Unable to identify the unit. Enter a matching difference of at least 0.1 minutes from Week trends."
     },
     "abort": {
       "no_week_report": "This option requires an enabled weekly report on a supported refrigerator."
@@ -99,6 +103,15 @@
           "route_unavailable": "Report route unavailable (40404)",
           "connection_error": "Request failed"
         }
+      },
+      "energy_last_week": {
+        "name": "Energy last week"
+      },
+      "door_open_count_week": {
+        "name": "Door openings this week"
+      },
+      "door_open_duration_week": {
+        "name": "Door open time this week"
       }
     }
   }

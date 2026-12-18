@@ -1,20 +1,31 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.7 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.8 dành cho tủ lạnh Toshiba loại CA, tập trung vào model 310A0792. Cần Home Assistant Core 2026.12 trở lên, midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Tích hợp chỉ đọc và cập nhật mỗi 30 phút.
 
-## Đọc điện năng tuần trên 310A0792
+## Nâng cấp từ 0.1.7
 
-Tủ thử nghiệm trả mã `0` cùng thống kê tuần này và tuần trước khi gọi `/bx/v1/api/plugin/getEnergyStatisticsRep` với `applianceId` dạng chuỗi và `type` là số nguyên `1`. Yêu cầu bỏ hẳn trường `week`. Chưa xác định giá trị ứng dụng gán cho trường này hoặc ngày bắt đầu tuần mà máy chủ chọn mặc định. Chưa xác nhận mã kỳ tháng và năm.
+Trong HACS, tải lại nhánh `main` rồi khởi động lại Home Assistant. Giữ cấu hình tài khoản và các cảm biến hiện có. Nếu đã bật báo cáo, mở thiết bị để xem **Energy this week**, **Energy last week** và **Door openings this week**. Không cần chạy **Analyze energy plugin** để nhận báo cáo.
 
-1. Nếu đang dùng HACS, tải lại nhánh `main` và khởi động lại Home Assistant. Giữ cấu hình hiện có nếu đã bật báo cáo.
-2. Vào **Settings → Devices & services → Toshiba TSmartLife → Configure**. Xem hai số gốc từ cloud. Bạn cũng có thể xem `this_week_statistics` và `last_week_statistics` trong thuộc tính **Energy report status**. Các thuộc tính mở cửa cũng thuộc hai tuần đó. Chưa xác định đơn vị của `doorOpenTime`.
-3. Trong TSmartLife, mở **Thống kê điện tiêu thụ → Tuần**. Khi cùng kỳ và đã cập nhật, nhập **Lũy kế** tuần hiện tại vào Configure một lần. Dùng số từ 0,1 kWh trở lên. Có thể nhập dấu phẩy hoặc dấu chấm thập phân. Giữ tùy chọn xóa hệ số ở trạng thái tắt.
-4. Nếu số gốc chia cho đúng một trong các số 1, 10, 100 hoặc 1000 khớp số trên app trong phạm vi làm tròn 0,05 kWh, tích hợp lưu số chia và tải lại. Cảm biến **Energy this week** dùng số mới từ cloud sau mỗi lần cập nhật. Nếu không khớp, kiểm tra ngày đầu tuần và thời điểm đồng bộ, tránh nhập số khác để ép khớp.
-5. Kiểm tra lại khi số trên app tăng và sau khi sang tuần mới. Để bỏ quy đổi, vào **Configure** và chọn **Clear the saved conversion**. Không cộng trùng với Powercalc cho cùng tủ.
+Trên 310A0792, yêu cầu tới `/bx/v1/api/plugin/getEnergyStatisticsRep` với `applianceId` dạng chuỗi và số nguyên `type: 1` đã trả thống kê tuần. Yêu cầu bỏ trường `week`. Tổng tuần khớp kWh trong ứng dụng trên thiết bị đã thử. Số chia mặc định là 1, cấu hình đã lưu từ 0.1.7 được giữ nguyên. Chưa kiểm chứng số liệu bằng công tơ độc lập.
 
-Đây là cách đối chiếu với thống kê của ứng dụng. Chưa xác minh độ chính xác bằng công tơ. Không cần bấm Analyze energy plugin để đọc báo cáo.
+| Cảm biến | Nguồn và giới hạn |
+|---|---|
+| Energy this week | `this_week_statistics`. Kiểm tra cùng ngày bắt đầu tuần trên ứng dụng. |
+| Energy last week | `last_week_statistics`. Giá trị của tuần đã kết thúc, chỉ dùng để so sánh. |
+| Door openings this week | `this_week_doorOpenCount`, tính cả trường hợp 0 lượt. |
+| Door open time this week | `this_week_doorOpenTime` quy đổi sang giây sau khi xác nhận đơn vị. |
+| Energy this month / year | Thử `type: 2` và `type: 3` sau khi đọc được tổng tuần. Chỉ hiển thị khi có đúng tên kỳ, chẳng hạn `this_month_statistics` hoặc `this_year_statistics`. |
+| Energy today | Chỉ lấy tổng ghi rõ hôm nay hoặc bản ghi đúng ngày địa phương của Home Assistant. Bỏ qua mảng không có ngày và các giá trị xung đột. |
 
-Bản 0.1.3 hỗ trợ tải plugin từ liên kết HTTPS thuộc `msmartlife.net` do dịch vụ tra cứu plugin trả về. Nếu thấy `untrusted_download`, kiểm tra thêm `reason` để phân biệt miền, cổng, giao thức và thông tin đăng nhập trong liên kết. Sau khi cập nhật, nhấn lại nút phân tích để lấy kết quả mới.
+Báo cáo tháng và năm **chưa được xác nhận trên tủ thực**. Khi cloud không ghi đơn vị, bản thử nghiệm áp dụng hệ số tuần cho các trường thống kê cùng định dạng. Kiểm tra từng kỳ trên ứng dụng trước khi dùng. Không cộng các tổng ngày, tuần, tháng, năm hoặc Powercalc cho cùng một tủ vào cùng phép tính.
+
+## Cấu hình báo cáo trên 310A0792
+
+Mở **Settings → Devices & services → Toshiba TSmartLife → Configure**.
+
+- **Lũy kế tuần** có thể để trống. Nếu cần hiệu chỉnh, nhập số kWh ở thẻ **Tuần** khi hai bên cùng kỳ và đã đồng bộ. Chỉ lưu số chia nếu đúng một trong các hệ số 1, 10, 100, 1000 khớp với sai số làm tròn tối đa 0,05 kWh. Có thể đặt lại về 1.
+- **Chênh lệch thời gian mở cửa** lấy từ **TSmartLife → Thống kê điện tiêu thụ → Tuần → Xu hướng**. Nhập số phút chênh lệch dương giữa tuần này và tuần trước, dù ứng dụng báo tăng hay giảm. Không nhập tổng số phút hoặc số lượt. Nếu chênh lệch dưới 0,1 phút, hãy chờ số liệu mới. Có thể dùng dấu phẩy hoặc dấu chấm. Tích hợp so sánh với độ chênh của hai trường `doorOpenTime` rồi lưu đơn vị khi chỉ có một cách quy đổi phù hợp. Kiểm tra lại sau khi dữ liệu thay đổi, xóa đơn vị nếu số liệu không còn khớp.
+- **Thử đọc thêm báo cáo tháng và năm** mặc định bật. Có thể tắt để chỉ truy vấn tuần. Mỗi kỳ gửi tối đa một yêu cầu trong mỗi lượt cập nhật. Nếu một báo cáo bổ sung bị từ chối hoặc sai định dạng, tích hợp dừng thử kỳ đó đến khi tải lại. Xem `month_report_status` và `year_report_status` trong **Energy report status**, hoặc `data.period_reports` trong **Download diagnostics**.
 
 ## Phân tích plugin theo model
 

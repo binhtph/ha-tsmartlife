@@ -3,12 +3,13 @@
 import math
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from .const import PERIODS
 
 # On 310A0792 type 1 without week returns this_week_* and last_week_*.
-# The observed response had no explicit energy or door-time unit.
+# The app and the weekly totals match in kWh. Door time needs a separate check.
 REPORT_PATH = "/bx/v1/api/plugin/getEnergyStatisticsRep"
 REPORT_TYPES = {"310A0792": 1}
 WEEK_DIVISORS = (1, 10, 100, 1000)
@@ -19,6 +20,20 @@ PERIOD_NAMES = {
     "year": ("year", "yearly", "thisyear"),
 }
 DIVISORS = {"kwh": 1, "wh": 1000}
+DOOR_SECONDS = {"ms": 0.001, "s": 1, "min": 60, "h": 3600}
+DAY_MAPS = {
+    "daily",
+    "days",
+    "daylist",
+    "dailylist",
+    "daystatistics",
+    "dailystatistics",
+    "thisweekdetail",
+    "thismonthdetail",
+    "statenergyused",
+    "energylist",
+    "statisticslist",
+}
 
 
 @dataclass(frozen=True)
@@ -32,6 +47,7 @@ class Report:
     hints: tuple[str, ...] = ()
     # Local HA attributes only. Never include these readings in diagnostics.
     week_raw: dict[str, float] = field(default_factory=dict)
+    extras: dict[str, "Report"] = field(default_factory=dict)
 
 
 def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
@@ -98,6 +114,18 @@ def _shape(obj: Any, depth: int = 0) -> Any:
         return type(obj).__name__
     result = {}
     for name, value in list(obj.items())[:40]:
+        if isinstance(name, str) and re.fullmatch(r"\d{4}-?\d{2}-?\d{2}", name):
+            if "date_keyed" not in result:
+                result["date_keyed"] = _shape(value, depth + 1)
+            continue
+        if isinstance(name, str) and re.fullmatch(
+            r"(?:(?:this_|last_)?(?:day|week|month|year)_?)?\d{1,2}|mon|tue|wed|thu|fri|sat|sun",
+            name,
+            re.IGNORECASE,
+        ):
+            if "period_indexed" not in result:
+                result["period_indexed"] = _shape(value, depth + 1)
+            continue
         if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z_]{1,48}", name):
             continue
         if re.search(
@@ -107,7 +135,7 @@ def _shape(obj: Any, depth: int = 0) -> Any:
         ):
             continue
         if re.search(
-            "data|result|energy|total|elec|kwh|power|unit|day|week|month|year|door|report|list|stat|code|time|value|count|date|usage|consum|amount|period|quantity|duration|average|^type$|^start$|^end$|^sum$|^detail$|^range$",
+            "data|result|energy|total|elec|kwh|power|unit|day|daily|week|month|year|door|report|list|stat|code|time|value|count|date|usage|consum|amount|period|quantity|duration|average|^type$|^start$|^end$|^sum$|detail|^range$",
             name,
             re.IGNORECASE,
         ):
@@ -169,6 +197,21 @@ def match_week_divisor(raw: Any, app_kwh: Any) -> int | None:
     return candidates[0] if len(candidates) == 1 else None
 
 
+def match_door_unit(raw: dict[str, float], delta_minutes: Any) -> str | None:
+    """Compare the absolute time difference in the Week trends with both totals."""
+    current = _number(raw.get("this_week_doorOpenTime"))
+    previous = _number(raw.get("last_week_doorOpenTime"))
+    delta = _number(str(delta_minutes).strip().replace(",", "."))
+    if current is None or previous is None or delta is None or delta < 0.1:
+        return None
+    matches = [
+        unit
+        for unit, factor in DOOR_SECONDS.items()
+        if abs(abs(current - previous) * factor / 60 - delta) <= 0.05000001
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _week_readings(payload: dict[str, Any]) -> dict[str, float]:
     """Read only the six fields seen on 310A0792. No duration conversion."""
     readings = {}
@@ -186,8 +229,83 @@ def _week_readings(payload: dict[str, Any]) -> dict[str, float]:
     return readings
 
 
+def _scale(fields, fallback):
+    units = {_key(str(fields[k])) for k in ("energyunit", "unit") if k in fields}
+    if units:
+        return DIVISORS.get(next(iter(units))) if len(units) == 1 else None
+    return fallback if type(fallback) is int and fallback in WEEK_DIVISORS else None
+
+
+def _today_values(payload, today, scale, appliance_id):
+    """Only named daily totals or unambiguous local dates. Never interpret list position."""
+    for key in ("today_statistics", "this_day_statistics"):
+        if (val := _number(payload.get(key))) is not None:
+            yield val / scale
+    if today is None:
+        return
+    dates = {today.isoformat(), today.strftime("%Y%m%d")}
+    for key, items in payload.items():
+        if key in dates:
+            rows = [items]
+        elif _key(key) in DAY_MAPS and isinstance(items, dict):
+            rows = [items[d] for d in dates if d in items]
+        elif _key(key) in DAY_MAPS and isinstance(items, list):
+            rows = [
+                row
+                for row in items[:366]
+                if isinstance(row, dict)
+                and str(row.get("date", row.get("statDate", ""))) in dates
+            ]
+        else:
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                if (val := _number(row)) is not None:
+                    yield val / scale
+                continue
+            if any(
+                str(row[k]) != str(appliance_id)
+                for k in ("applianceId", "applianceCode")
+                if k in row
+            ):
+                continue
+            fields = {_key(k): v for k, v in row.items()}
+            row_scale = _scale(fields, scale)
+            if row_scale is None:
+                continue
+            for label in (
+                "statistics",
+                "statenergyused",
+                "energy",
+                "energykwh",
+                "energywh",
+            ):
+                if (val := _number(fields.get(label))) is None:
+                    continue
+                suffix = (
+                    "kwh"
+                    if label.endswith("kwh")
+                    else "wh"
+                    if label.endswith("wh")
+                    else None
+                )
+                if (
+                    suffix
+                    and ("unit" in fields or "energyunit" in fields)
+                    and row_scale != DIVISORS[suffix]
+                ):
+                    continue
+                yield val / DIVISORS.get(suffix, row_scale)
+
+
 def parse_report(
-    response: dict[str, Any], appliance_id: int, *, week_divisor: int | None = None
+    response: dict[str, Any],
+    appliance_id: int,
+    *,
+    week_divisor: int | None = None,
+    period: str = "week",
+    today: date | None = None,
+    door_unit: str | None = None,
 ) -> Report:
     """Parse a single successful response, scoped to the selected appliance."""
     shape = _shape(response)
@@ -215,45 +333,83 @@ def parse_report(
                 )
     fields = {_key(key): value for key, value in payload.items()}
     values = {}
-    for period in PERIODS:
-        if (value := _period_value(fields, period)) is not None:
-            values[f"energy_{period}"] = value
+    for name in PERIODS:
+        if (value := _period_value(fields, name)) is not None:
+            values[f"energy_{name}"] = value
     count = _number(fields.get("dooropencounttoday"))
     if count is not None and count.is_integer():
         values["door_open_count_today"] = int(count)
     duration = _number(fields.get("dooropendurationtodayseconds"))
     if duration is not None:
         values["door_open_duration_today"] = duration
+
     week_raw = {}
-    if week_divisor is not None and "this_week_statistics" in payload:
-        week_raw = _week_readings(payload)
-        current = week_raw.get("this_week_statistics")
-        if current is not None and "energy_week" not in values:
-            units = {
-                _key(str(fields[k])) for k in ("energyunit", "unit") if k in fields
-            }
-            if units:
-                # An explicit unit takes precedence over a stored conversion.
-                divisor = DIVISORS.get(next(iter(units))) if len(units) == 1 else None
-                if divisor is None:
+    hints = ()
+    if week_divisor is not None:
+        current = _number(payload.get(f"this_{period}_statistics"))
+        if period == "week":
+            week_raw = _week_readings(payload)
+            if (count := week_raw.get("this_week_doorOpenCount")) is not None:
+                values["door_open_count_week"] = count
+            duration = week_raw.get("this_week_doorOpenTime")
+            if duration is not None and door_unit in DOOR_SECONDS:
+                seconds = duration * DOOR_SECONDS[door_unit]
+                if math.isfinite(seconds):
+                    values["door_open_duration_week"] = round(seconds, 3)
+        scale = _scale(fields, week_divisor)
+        if current is not None and scale is None:
+            if "unit" in fields or "energyunit" in fields:
+                return Report(
+                    "unrecognized",
+                    code="0",
+                    shape=shape,
+                    hints=("unknown_unit",),
+                    week_raw=week_raw,
+                )
+            return Report(
+                "needs_confirmation", values, code="0", shape=shape, week_raw=week_raw
+            )
+        if scale is not None:
+            if current is not None:
+                key = f"energy_{period}"
+                if key in values and not math.isclose(values[key], current / scale):
                     return Report(
                         "unrecognized",
                         code="0",
                         shape=shape,
-                        hints=("unknown_unit",),
+                        hints=("conflicting_totals",),
                         week_raw=week_raw,
                     )
-            elif type(week_divisor) is int and week_divisor in WEEK_DIVISORS:
-                divisor = week_divisor
-            else:
+                values[key] = current / scale
+            if (previous := week_raw.get("last_week_statistics")) is not None:
+                values["energy_last_week"] = previous / scale
+            if period in ("week", "month"):
+                daily = set(_today_values(payload, today, scale, appliance_id))
+                if "energy_today" in values:
+                    daily.add(values["energy_today"])
+                if len(daily) == 1:
+                    values["energy_today"] = daily.pop()
+                elif daily:
+                    values.pop("energy_today", None)
+                    hints = ("conflicting_day",)
+        # Trial numbers cannot establish what the server actually returned.
+        if period in ("month", "year"):
+            key = f"energy_{period}"
+            if key not in values:
                 return Report(
-                    "needs_confirmation",
-                    values,
+                    "unrecognized",
                     code="0",
                     shape=shape,
-                    week_raw=week_raw,
+                    hints=("missing_period_total",),
                 )
-            values["energy_week"] = current / divisor
+            values = {
+                k: v
+                for k, v in values.items()
+                if k == key or (k == "energy_today" and period == "month")
+            }
+
     if not any(k.startswith("energy_") for k in values):
         return Report("unrecognized", code="0", shape=shape, week_raw=week_raw)
-    return Report("available", values, code="0", shape=shape, week_raw=week_raw)
+    return Report(
+        "available", values, code="0", shape=shape, hints=hints, week_raw=week_raw
+    )

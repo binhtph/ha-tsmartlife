@@ -2,13 +2,15 @@
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 
 from aiohttp import ClientError
 from midealan.cloud import AUTH_ERROR_CODES, MideaCloud
 from midealan.devices.ca.message import MessageCAResponse, MessageQuery
 from midealan.exceptions import MideaLanError
 
+from .const import DEFAULT_WEEK_DIVISOR, EXTRA_REPORTS
 from .report import REPORT_PATH, REPORT_TYPES, Report, parse_report
 
 API_ERRORS = (
@@ -75,9 +77,11 @@ class Client:
         self.cloud = cloud
         self._known: dict[int, Fridge] = {}
         self._listed = 0.0
-        self._paused: Report | None = None
+        self._paused: dict[int | None, Report] = {}
         self.report_type_trial: int | None = None
-        self.week_divisor = 0
+        self.week_divisor = DEFAULT_WEEK_DIVISOR
+        self.door_unit: str | None = None
+        self.extended = True
 
     async def discover(self) -> dict[int, Fridge]:
         """Refresh account membership, renewing an expired session once."""
@@ -111,33 +115,74 @@ class Client:
         except API_ERRORS:
             raise CloudUnavailable from None
 
-    async def _report(self, appliance_id: int) -> Report:
-        if self._paused is not None:
-            return self._paused
+    async def _request_report(
+        self, appliance_id: int, report_type: int | None, today: date | None
+    ) -> Report:
+        if report_type in self._paused:
+            return self._paused[report_type]
         payload: dict[str, str | int] = {"applianceId": str(appliance_id)}
-        fridge = self._known.get(appliance_id)
-        self.report_type_trial = REPORT_TYPES.get(fridge.model) if fridge else None
-        if self.report_type_trial is not None:
-            payload["type"] = self.report_type_trial
+        if report_type is not None:
+            payload["type"] = report_type
         try:
             async with asyncio.timeout(20):
                 response = await self.cloud.request_signed_proxy(REPORT_PATH, payload)
                 report = parse_report(
                     response,
                     appliance_id,
-                    week_divisor=self.week_divisor
-                    if self.report_type_trial == 1
-                    else None,
+                    week_divisor=self.week_divisor if report_type is not None else None,
+                    period=EXTRA_REPORTS.get(report_type, "week"),
+                    today=today,
+                    door_unit=self.door_unit,
                 )
         except API_ERRORS:
             return Report("connection_error")
-        # A healthy account does not imply that its proxy supports this report.
-        # Do not re-login or repeatedly send a request the server rejected.
+        # Never reuse stale readings. Only cache terminal failures per report type.
         if report.status in {"rejected", "unrecognized", "route_unavailable"}:
-            self._paused = report
+            self._paused[report_type] = replace(report, values={}, week_raw={})
         return report
 
-    async def read(self, appliance_id: int, enable_report: bool) -> Snapshot:
+    async def _report(self, appliance_id: int, today: date | None = None) -> Report:
+        fridge = self._known.get(appliance_id)
+        self.report_type_trial = REPORT_TYPES.get(fridge.model) if fridge else None
+        main = await self._request_report(appliance_id, self.report_type_trial, today)
+        if (
+            not self.extended
+            or self.report_type_trial != 1
+            or main.status != "available"
+            or "this_week_statistics" not in main.week_raw
+            or "energy_week" not in main.values
+        ):
+            return main
+        values = dict(main.values)
+        hints = main.hints
+        extras = {}
+        for report_type, period in EXTRA_REPORTS.items():
+            key = f"energy_{period}"
+            if key in values:
+                continue
+            extra = await self._request_report(appliance_id, report_type, today)
+            extras[period] = extra
+            if extra.status == "available":
+                values[key] = extra.values[key]
+                if "conflicting_day" in extra.hints:
+                    values.pop("energy_today", None)
+                    hints = ("conflicting_day",)
+                elif (
+                    "conflicting_day" not in hints
+                    and (day := extra.values.get("energy_today")) is not None
+                ):
+                    if "energy_today" in values and values["energy_today"] != day:
+                        values.pop("energy_today")
+                        hints = ("conflicting_day",)
+                    else:
+                        values["energy_today"] = day
+            elif "authorization" in extra.hints or extra.status == "route_unavailable":
+                break
+        return replace(main, values=values, hints=hints, extras=extras)
+
+    async def read(
+        self, appliance_id: int, enable_report: bool, *, today: date | None = None
+    ) -> Snapshot:
         """Keep status and optional report failures independent."""
         if not self._listed or time.monotonic() - self._listed >= 60:
             await self.discover()
@@ -162,6 +207,8 @@ class Client:
             except API_ERRORS:
                 query_status = "connection_error"
         report = (
-            await self._report(appliance_id) if enable_report else Report("disabled")
+            await self._report(appliance_id, today)
+            if enable_report
+            else Report("disabled")
         )
         return Snapshot(fridge.online, values, report, query_status, query_code)
