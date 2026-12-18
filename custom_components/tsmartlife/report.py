@@ -7,11 +7,11 @@ from typing import Any
 
 from .const import PERIODS
 
-# The unprefixed route returned 40404. /bx with just applianceId returned
-# 10001 on 310A0792. The string "week" gave 10004 (unsupported type).
-# Change only type. Never assign a period or unit based on the trial value.
+# On 310A0792 type 1 without week returns this_week_* and last_week_*.
+# The observed response had no explicit energy or door-time unit.
 REPORT_PATH = "/bx/v1/api/plugin/getEnergyStatisticsRep"
-TRIAL_TYPES = {"310A0792": 1}
+REPORT_TYPES = {"310A0792": 1}
+WEEK_DIVISORS = (1, 10, 100, 1000)
 PERIOD_NAMES = {
     "today": ("today", "day", "daily"),
     "week": ("week", "weekly", "thisweek"),
@@ -30,6 +30,8 @@ class Report:
     code: str | None = None
     shape: dict[str, Any] = field(default_factory=dict)
     hints: tuple[str, ...] = ()
+    # Local HA attributes only. Never include these readings in diagnostics.
+    week_raw: dict[str, float] = field(default_factory=dict)
 
 
 def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
@@ -153,7 +155,40 @@ def _period_value(data: dict[str, Any], period: str) -> float | None:
     return readings.pop() if len(readings) == 1 else None
 
 
-def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
+def match_week_divisor(raw: Any, app_kwh: Any) -> int | None:
+    """Compare a positive app total at display precision, never fit an arbitrary ratio."""
+    source = _number(raw)
+    target = _number(str(app_kwh).strip().replace(",", "."))
+    if not source or not target or target < 0.1:
+        return None
+    candidates = [
+        divisor
+        for divisor in WEEK_DIVISORS
+        if abs(source / divisor - target) <= 0.05000001
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _week_readings(payload: dict[str, Any]) -> dict[str, float]:
+    """Read only the six fields seen on 310A0792. No duration conversion."""
+    readings = {}
+    for period in ("this_week", "last_week"):
+        for suffix in ("statistics", "doorOpenCount", "doorOpenTime"):
+            key = f"{period}_{suffix}"
+            value = _number(payload.get(key))
+            if value is None:
+                continue
+            if suffix == "doorOpenCount":
+                if not value.is_integer():
+                    continue
+                value = int(value)
+            readings[key] = value
+    return readings
+
+
+def parse_report(
+    response: dict[str, Any], appliance_id: int, *, week_divisor: int | None = None
+) -> Report:
     """Parse a single successful response, scoped to the selected appliance."""
     shape = _shape(response)
     for name in ("code", "retCode"):
@@ -189,6 +224,36 @@ def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
     duration = _number(fields.get("dooropendurationtodayseconds"))
     if duration is not None:
         values["door_open_duration_today"] = duration
+    week_raw = {}
+    if week_divisor is not None and "this_week_statistics" in payload:
+        week_raw = _week_readings(payload)
+        current = week_raw.get("this_week_statistics")
+        if current is not None and "energy_week" not in values:
+            units = {
+                _key(str(fields[k])) for k in ("energyunit", "unit") if k in fields
+            }
+            if units:
+                # An explicit unit takes precedence over a stored conversion.
+                divisor = DIVISORS.get(next(iter(units))) if len(units) == 1 else None
+                if divisor is None:
+                    return Report(
+                        "unrecognized",
+                        code="0",
+                        shape=shape,
+                        hints=("unknown_unit",),
+                        week_raw=week_raw,
+                    )
+            elif type(week_divisor) is int and week_divisor in WEEK_DIVISORS:
+                divisor = week_divisor
+            else:
+                return Report(
+                    "needs_confirmation",
+                    values,
+                    code="0",
+                    shape=shape,
+                    week_raw=week_raw,
+                )
+            values["energy_week"] = current / divisor
     if not any(k.startswith("energy_") for k in values):
-        return Report("unrecognized", code="0", shape=shape)
-    return Report("available", values, code="0", shape=shape)
+        return Report("unrecognized", code="0", shape=shape, week_raw=week_raw)
+    return Report("available", values, code="0", shape=shape, week_raw=week_raw)

@@ -5,11 +5,13 @@ from typing import Any
 import probatio as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from . import make_client
 from .client import Client, CloudUnavailable, Fridge, LoginError
-from .const import CONF_APPLIANCE, CONF_MODEL, CONF_REPORT, DOMAIN
+from .const import CONF_APPLIANCE, CONF_MODEL, CONF_REPORT, CONF_WEEK_DIVISOR, DOMAIN
+from .report import REPORT_TYPES, match_week_divisor
 
 LOGIN_SCHEMA = vol.Schema(
     {
@@ -28,6 +30,11 @@ class TSmartLifeFlow(config_entries.ConfigFlow, domain=DOMAIN):
     _credentials: dict[str, str]
     _client: Client
     _devices: dict[int, Fridge]
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry):
+        return WeeklyOptionsFlow()
 
     def _handoff(self, unique_id: str) -> None:
         """Avoid a second login during setup. Discard unclaimed clients."""
@@ -112,3 +119,44 @@ class TSmartLifeFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(self, entry_data):
         return await self.async_step_user()
+
+
+class WeeklyOptionsFlow(config_entries.OptionsFlowWithReload):
+    """Use an app reading once, without retaining it in Home Assistant options."""
+
+    async def async_step_init(self, user_input=None):
+        entry = self.config_entry
+        if not entry.data[CONF_REPORT] or REPORT_TYPES.get(entry.data[CONF_MODEL]) != 1:
+            return self.async_abort(reason="no_week_report")
+        options = dict(entry.options)
+        if user_input and user_input.get("clear_week"):
+            options.pop(CONF_WEEK_DIVISOR, None)
+            return self.async_create_entry(data=options)
+        coordinator = getattr(entry, "runtime_data", None)
+        raw = {}
+        if coordinator and coordinator.last_update_success and coordinator.data:
+            raw = coordinator.data.report.week_raw
+        errors = {}
+        if user_input is not None:
+            divisor = match_week_divisor(
+                raw.get("this_week_statistics"), user_input.get("app_week_kwh")
+            )
+            if divisor is not None:
+                options[CONF_WEEK_DIVISOR] = divisor
+                return self.async_create_entry(data=options)
+            errors["app_week_kwh"] = "week_mismatch"
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("app_week_kwh"): selector.TextSelector(),
+                    vol.Optional("clear_week", default=False): bool,
+                }
+            ),
+            description_placeholders={
+                "current": str(raw.get("this_week_statistics", "—")),
+                "previous": str(raw.get("last_week_statistics", "—")),
+                "divisor": str(options.get(CONF_WEEK_DIVISOR, "—")),
+            },
+            errors=errors,
+        )

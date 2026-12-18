@@ -112,12 +112,15 @@ def _property_kind(name, value):
     return "expression"
 
 
-def _report_objects(window, symbol, objects, expressions):
+def _report_objects(text, match, objects, expressions):
     """Collect flat object candidates, keeping nearby unrelated keys separate.
 
     This is a bounded heuristic for minified JS, not a JS parser. Never use
     recovered symbols or values to construct requests.
     """
+    start = max(0, match.start() - 1500)
+    window = text[start : match.end() + 1500]
+    symbol = match.group()
     for obj in REPORT_OBJECT.finditer(window):
         if len(objects) >= 32:
             return
@@ -143,7 +146,7 @@ def _report_objects(window, symbol, objects, expressions):
             and "type" in keys
             and len(expressions) < 10
         ):
-            hints = period_hints(window, obj, target, relation)
+            hints = period_hints(text, start, obj, target, relation)
             if hints and hints not in expressions:
                 expressions.append(hints)
         if (
@@ -182,8 +185,8 @@ def _report_references(text, hints):
             ):
                 hints.calls.add((call[1], arg))
             _report_objects(
-                text[max(0, match.start() - 1500) : match.end() + 1500],
-                match.group(),
+                text,
+                match,
                 hints.objects,
                 hints.expressions,
             )

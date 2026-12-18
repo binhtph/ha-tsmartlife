@@ -30,6 +30,24 @@
       "reauth_successful": "Account updated."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Confirm weekly energy",
+        "description": "Cloud totals before conversion · this week **{current}**, last week **{previous}**. Saved divisor · {divisor}.\n\nEnter the current Week total in kWh from TSmartLife when both readings are positive and cover the same dates. If the reading is missing or out of date, try again after the next refresh. Only the conversion factor is saved.",
+        "data": {
+          "app_week_kwh": "TSmartLife total this week (kWh)",
+          "clear_week": "Clear the saved conversion"
+        }
+      }
+    },
+    "error": {
+      "week_mismatch": "No match. Check the current week and wait for both readings to update. Enter a positive total of at least 0.1 kWh."
+    },
+    "abort": {
+      "no_week_report": "This option requires an enabled weekly report on a supported refrigerator."
+    }
+  },
   "entity": {
     "button": {
       "inspect_plugin": {
@@ -74,6 +92,7 @@
         "state": {
           "disabled": "Disabled",
           "available": "Energy received",
+          "needs_confirmation": "Confirm weekly energy in Configure",
           "unrecognized": "Unrecognized response",
           "empty": "No report data",
           "rejected": "Request rejected",

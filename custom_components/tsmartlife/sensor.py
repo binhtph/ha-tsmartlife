@@ -121,6 +121,9 @@ class ReportStatus(RefrigeratorEntity, SensorEntity):
         snapshot = self.coordinator.data
         return {
             "report_code": snapshot.report.code,
+            "report_type": self.coordinator.client.report_type_trial,
+            "weekly_divisor": self.coordinator.client.week_divisor or None,
+            **snapshot.report.week_raw,
             "received_fields": sorted(snapshot.report.values),
             "temperature_query": snapshot.query_status,
             "temperature_code": snapshot.query_code,

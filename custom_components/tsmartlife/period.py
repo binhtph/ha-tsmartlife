@@ -218,30 +218,68 @@ def call_argument(text, start):
     return _render(value, {})
 
 
-def period_hints(window, obj, symbol, relation):
+def _week_assignments(before, after, prop, aliases):
+    """Look for writes to the week property without inferring defaults."""
+    results = []
+    for tokens in (before, after):
+        for pos, token in enumerate(tokens[:-2]):
+            if token.strip("'\"") != "week" or tokens[pos + 1] not in ("=", ":"):
+                continue
+            right = _value(tokens, pos + 2)
+            if not right or "{" in right:
+                continue
+            same = (
+                prop
+                and prop[-1] == "week"
+                and pos + 1 >= len(prop)
+                and tokens[pos + 1 - len(prop) : pos + 1] == prop
+            )
+            label = "same_path" if same and len(prop) > 1 else "nearby_key"
+            hint = {"relation": label, "value": _render(right, aliases)}
+            if hint not in results:
+                results.append(hint)
+    return sorted(results, key=lambda item: item["relation"] != "same_path")[:8]
+
+
+def period_hints(text, offset, obj, symbol, relation):
     """Summarize fields for a possible actual argument in the current window."""
     aliases = {}
     props = dict(_properties(obj[1]))
     if "type" not in props:
         return None
     fields = {k: _render(v, aliases) for k, v in props.items()}
-    roots = {t for value in props.values() for t in value if _NAME.fullmatch(t)}
-    before = _TOKEN.findall(window[max(0, obj.start() - 1350) : obj.start()])
-    after = _TOKEN.findall(window[obj.end() : obj.end() + 1100])
+    roots = {
+        t
+        for value in props.values()
+        for t in value
+        if _NAME.fullmatch(t) and t != "this"
+    }
+    start, end = offset + obj.start(), offset + obj.end()
+    before = _TOKEN.findall(text[max(0, start - 1350) : start])
+    after = _TOKEN.findall(text[end : end + 1100])
     bindings = _bindings(before, roots, aliases)
     comparisons = []
     for tokens in (before, after):
         for i, op in enumerate(tokens[1:-1], start=1):
             if op not in ("==", "===", "!=", "!=="):
                 continue
-            a, b = tokens[i - 1], tokens[i + 1]
-            if a not in roots and b not in roots:
+            left, right = i - 1, i + 1
+            while left >= 2 and tokens[left - 1] in (".", "?.") and i - left < 9:
+                left -= 2
+            while (
+                right + 2 < len(tokens)
+                and tokens[right + 1] in (".", "?.")
+                and right - i < 9
+            ):
+                right += 2
+            if tokens[i - 1] not in roots and tokens[right] not in roots:
                 continue
             if not any(
-                t in _SMALL or _PERIOD.fullmatch(t.strip("'\"")) for t in (a, b)
+                t in _SMALL or _PERIOD.fullmatch(t.strip("'\""))
+                for t in (tokens[i - 1], tokens[i + 1])
             ):
                 continue
-            rendered = _render([a, op, b], aliases)
+            rendered = _render(tokens[left : right + 1], aliases)
             if rendered not in comparisons and len(comparisons) < 8:
                 comparisons.append(rendered)
     return {
@@ -250,4 +288,12 @@ def period_hints(window, obj, symbol, relation):
         "fields": fields,
         "possible_bindings": bindings,
         "nearby_comparisons": comparisons,
+        "week_assignments": _week_assignments(
+            _TOKEN.findall(text[max(0, start - 6000) : start]),
+            _TOKEN.findall(text[end : end + 6000]),
+            props["week"],
+            aliases,
+        )
+        if "week" in props
+        else [],
     }

@@ -18,6 +18,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "report_status": snapshot.report.status,
         "report_code": snapshot.report.code,
         "report_type_trial": coordinator.client.report_type_trial,
+        "weekly_divisor": coordinator.client.week_divisor or None,
+        "weekly_fields": sorted(snapshot.report.week_raw),
         "report_error_hints": list(snapshot.report.hints),
         "plugin_analysis": coordinator.plugin_analysis,
         "response_shape": snapshot.report.shape,
