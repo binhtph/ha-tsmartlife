@@ -1,6 +1,6 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.4 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.5 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
 
 Bản 0.1.3 hỗ trợ tải plugin từ liên kết HTTPS thuộc `msmartlife.net` do dịch vụ tra cứu plugin trả về. Nếu thấy `untrusted_download`, kiểm tra thêm `reason` để phân biệt miền, cổng, giao thức và thông tin đăng nhập trong liên kết. Sau khi cập nhật, nhấn lại nút phân tích để lấy kết quả mới.
 
@@ -12,9 +12,17 @@ Nút dùng tài khoản đã đăng nhập để tra gói plugin theo mã model 
 
 `candidates` là các tên cần xác minh, `no_matches` là chưa tìm thấy tên hữu ích, `no_plugin` là dịch vụ chưa trả gói, `untrusted_download` là liên kết nằm ngoài phạm vi cho phép, `unreadable_archive` là tệp không đọc được. Nếu phân tích thất bại, gửi riêng phần `plugin_analysis` để chẩn đoán.
 
-Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` và yêu cầu báo cáo điện năng trả mã `40404`. Bản này chưa lấy được kWh trên tủ đó. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng. Chẩn đoán có thêm `temperature_code` để xác định kết quả truy vấn nhiệt độ độc lập với mã báo cáo.
+Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` với mã `9999`. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng.
 
-**Thử nghiệm báo cáo điện năng 0.1.4**. Plugin của 310A0792 chứa cả hai biến thể của getEnergyStatisticsRep. Đường dẫn cũ thiếu tiền tố `/bx` trả mã 40404. Phiên bản này thử `/bx/v1/api/plugin/getEnergyStatisticsRep` với trường `applianceId` khi đã bật báo cáo. Cần đối chiếu dữ liệu thực tế với TSmartLife để xác nhận đường dẫn, tham số và đơn vị. Nếu chưa thấy kWh, chạy lại nút phân tích và xem `data.plugin_analysis.report_references` cùng `report_code` và `response_shape`. Các tên trong cùng đoạn mã chỉ là gợi ý về tham số.
+### Thử nghiệm báo cáo điện năng 0.1.5
+
+Chưa xác nhận đọc được kWh thật trên 310A0792. Đường dẫn thiếu tiền tố `/bx` trả mã 40404. Bản 0.1.4 gọi `/bx/v1/api/plugin/getEnergyStatisticsRep` với mỗi `applianceId` và nhận mã 10001, dữ liệu rỗng. Chưa xác định được ý nghĩa mã này. Plugin có các từ `type` và `week` gần hàm thống kê. Khi bật báo cáo cho 310A0792, bản 0.1.5 thử thêm `type: "week"` vào yêu cầu lúc cập nhật cloud. Giá trị và kiểu dữ liệu của tham số này là giả thuyết. Nếu cloud từ chối, tích hợp tạm dừng truy vấn báo cáo tới khi tải lại.
+
+Sau khi cập nhật, khởi động lại HA rồi chạy **Analyze energy plugin** một lần. Nút này chỉ phân tích plugin. Xem các trường sau trong `data` của tệp chẩn đoán.
+
+- `report_type_trial` cho biết giá trị thử nghiệm đã dùng. `report_error_hints` chứa nhãn từ khóa trong thông báo lỗi. `no_message` nghĩa là không tìm thấy thông báo trong các trường đã kiểm tra, `unclassified` nghĩa là không nhận diện được từ khóa. Tích hợp bỏ nội dung gốc.
+- `plugin_analysis.report_objects` nhóm các trường theo từng đối tượng JavaScript đơn giản. `argument` gợi ý đối số trực tiếp, `variable_candidate` là biến có thể đã được truyền vào hàm và `nearby` chỉ cho biết vị trí gần nhau. `expression` nghĩa là chưa xác định được giá trị. Phân tích tĩnh có thể bỏ sót tham số hoặc ghép nhầm trường.
+- Đối chiếu `report_code`, `response_shape`, `received_fields` và số kWh cùng kỳ trên ứng dụng trước khi sử dụng kết quả.
 
 ## Cài đặt
 
@@ -37,7 +45,7 @@ Xem cảm biến **Trạng thái báo cáo điện năng** và thuộc tính `re
 
 Các trường chưa có dữ liệu hiển thị unavailable. Cảm biến số lượt và số giây mở cửa chỉ hoạt động nếu báo cáo hợp lệ trả về các trường tương ứng. Các giá trị được đọc từ cloud, không sử dụng số ước tính Powercalc. Chưa có chức năng tự động chốt số Powercalc.
 
-Trong **Settings → Devices & services → Toshiba TSmartLife**, chọn **⋮ → Download diagnostics**. Tệp chẩn đoán của tích hợp chỉ gồm model, trạng thái, mã kết quả, tên trường được lọc và kiểu dữ liệu. Khi báo lỗi, cung cấp phiên bản HA, mã báo cáo và phần `response_shape`. Giữ riêng mật khẩu, token, số serial và mã thiết bị.
+Trong **Settings → Devices & services → Toshiba TSmartLife**, chọn **⋮ → Download diagnostics**. Khi báo lỗi, cung cấp phiên bản HA, mã báo cáo, các nhãn chẩn đoán và phần `response_shape`. Giữ riêng mật khẩu, token, số serial và mã thiết bị.
 
 ## Development
 

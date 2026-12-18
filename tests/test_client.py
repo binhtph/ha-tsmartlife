@@ -113,6 +113,53 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret", json.dumps(result))
         self.assertNotIn("123456789", json.dumps(result))
 
+    def test_report_objects_separate_and_redacted(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "report.js",
+                "const t={week:1,month:2,year:3};"
+                'const other={dateFormat:"yyyy-MM-dd",type:"PRIVATE"};'
+                '(0,e.getEnergyStatInfo)({applianceId:"123456789",type:"week",token:"SECRET",startDate:x,deviceSecret:"HIDDEN"});',
+            )
+        result = inspect_plugin(content.getvalue())
+        objects = result["report_objects"]
+        direct = [obj["fields"] for obj in objects if obj["relation"] == "argument"]
+        self.assertEqual(
+            direct,
+            [
+                {
+                    "applianceId": "string",
+                    "type": "string:week",
+                    "startDate": "expression",
+                }
+            ],
+        )
+        self.assertTrue(any(obj["fields"].get("week") == "number:1" for obj in objects))
+        self.assertTrue(
+            any(obj["fields"].get("dateFormat") == "mask:yyyy-MM-dd" for obj in objects)
+        )
+        for secret in ("PRIVATE", "123456789", "SECRET", "HIDDEN"):
+            self.assertNotIn(secret, json.dumps(result))
+
+    def test_object_passed_by_name(self):
+        content = io.BytesIO()
+        with zipfile.ZipFile(content, "w") as archive:
+            archive.writestr(
+                "report.js", "var a={applianceId:x,type:t};d.getEnergyStatInfo(a);"
+            )
+        objects = inspect_plugin(content.getvalue())["report_objects"]
+        self.assertEqual(
+            objects,
+            [
+                {
+                    "symbol": "getEnergyStatInfo",
+                    "relation": "variable_candidate",
+                    "fields": {"applianceId": "expression", "type": "expression"},
+                }
+            ],
+        )
+
     def test_empty(self):
         self.assertEqual(inspect_plugin(b"test")["status"], "unreadable_archive")
         content = io.BytesIO()
@@ -179,6 +226,25 @@ class Reports(unittest.TestCase):
             {"code": 0, "data": {"applianceId": 456, "dayKwh": 1}},
         ]:
             self.assertEqual(parse_report(obj, 123).status, "rejected")
+
+    def test_rejection_hints(self):
+        report = parse_report({"code": 10001, "data": None}, 123)
+        self.assertEqual(report.hints, ("no_message",))
+        self.assertEqual(report.values, {})
+        for key, message in (
+            ("msg", "参数type不能为空"),
+            ("message", "Required parameter 'type' missing"),
+        ):
+            report = parse_report(
+                {"code": 10001, key: message + " PRIVATE 123456789"}, 123
+            )
+            self.assertEqual(set(report.hints), {"parameter", "type", "missing"})
+            self.assertNotIn("PRIVATE", repr(report))
+            self.assertNotIn("123456789", repr(report))
+        self.assertEqual(
+            parse_report({"code": 10001, "msg": "PRIVATE"}, 123).hints,
+            ("unclassified",),
+        )
 
     def test_privacy(self):
         report = parse_report(
@@ -249,6 +315,28 @@ class Cloud(unittest.IsolatedAsyncioTestCase):
             123, bytes.fromhex("aa0bca000000000000030028")
         )
         self.cloud.list_appliances.assert_awaited_once()
+
+    async def test_week_trial_only_on_target_and_pause_on_rejection(self):
+        self.cloud.request_signed_proxy.return_value = {
+            "code": 10001,
+            "msg": "invalid parameter",
+        }
+        await self.client.read(123, False)
+        self.cloud.request_signed_proxy.assert_not_awaited()
+        for _ in range(2):
+            data = await self.client.read(123, True)
+            self.assertEqual(data.report.code, "10001")
+            self.assertEqual(self.client.report_type_trial, "week")
+            self.assertEqual(data.report.values, {})
+        self.cloud.request_signed_proxy.assert_awaited_once_with(
+            "/bx/v1/api/plugin/getEnergyStatisticsRep",
+            {"applianceId": "123", "type": "week"},
+        )
+        self.cloud.list_appliances.return_value[123]["model"] = "other"
+        await Client(self.cloud).read(123, True)
+        self.assertEqual(
+            self.cloud.request_signed_proxy.await_args.args[1], {"applianceId": "123"}
+        )
 
     async def test_unavailable(self):
         with self.assertRaises(CloudUnavailable):

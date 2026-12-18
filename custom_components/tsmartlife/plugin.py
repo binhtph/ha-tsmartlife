@@ -53,11 +53,116 @@ REPORT_WORD = re.compile(
 )
 
 
-def _report_references(text, references):
-    """Find names near report calls, even when a URL lives in a separate module."""
-    for match in REPORT_REFERENCE.finditer(text):
-        if len(references) >= 32:
+REPORT_OBJECT = re.compile(r"\{([^{}]{1,900})\}")
+PROPERTY = re.compile(
+    r"""(?:^|,)\s*['"]?([a-zA-Z_][a-zA-Z0-9_]{0,39})['"]?\s*(?::\s*([^,]*)|(?=,|$))"""
+)
+PERIOD_KEY = re.compile(
+    r"(?:(?:stat|report|date|query|time)?type|day|week|month|year|period|cycle)",
+    re.IGNORECASE,
+)
+PERIOD_LITERAL = re.compile(
+    r"""(['"])(day|week|month|year|daily|weekly|monthly|yearly|[0-9])\1""",
+    re.IGNORECASE,
+)
+DATE_LITERAL = re.compile(r"""['"]((?:yyyy|YYYY)(?:[-/]?MM(?:[-/]?(?:dd|DD))?)?)['"]""")
+DEVICE_KEYS = {"applianceid", "appliancecode", "deviceid"}
+REPORT_CALL = re.compile(
+    r"\b(getEnergyStatInfo|energyStatApi|getEnergyStatisticsRep)\s*\)?\s*\(\s*"
+)
+
+
+def _call_site(window, obj, symbol):
+    """Also recognize a local object passed as the first argument by name."""
+    prefix = window[max(0, obj.start() - 90) : obj.start()]
+    if direct := next(
+        (m for m in REPORT_CALL.finditer(prefix) if m.end() == len(prefix)), None
+    ):
+        return direct[1], "argument"
+    assignment = re.search(r"(?<![\w$.])([A-Za-z_$][\w$]{0,39})\s*=\s*$", prefix)
+    if assignment:
+        tail = window[obj.end() : obj.end() + 350]
+        name = re.escape(assignment[1])
+        for call in REPORT_CALL.finditer(tail):
+            if re.match(name + r"\s*[,)]", tail[call.end() :]) and not re.search(
+                r"(?<![\w$])" + name + r"\s*=", tail[: call.start()]
+            ):
+                return call[1], "variable_candidate"
+    return symbol, "nearby"
+
+
+def _property_kind(name, value):
+    """Restrict literal output to short period enums and known date masks."""
+    if value is None:
+        return "shorthand"
+    value = value.strip()
+    if PERIOD_KEY.fullmatch(name):
+        if match := PERIOD_LITERAL.fullmatch(value):
+            return "string:" + match[2]
+        if re.fullmatch("[0-9]", value):
+            return "number:" + value
+    if "date" in name.lower() and (match := DATE_LITERAL.fullmatch(value)):
+        return "mask:" + match[1]
+    if value.startswith(("'", '"', chr(96))):
+        return "string"
+    if value.isdecimal():
+        return "number"
+    return "expression"
+
+
+def _report_objects(window, symbol, objects):
+    """Collect flat object candidates, keeping nearby unrelated keys separate.
+
+    This is a bounded heuristic for minified JS, not a JS parser. Never use
+    recovered symbols or values to construct requests.
+    """
+    for obj in REPORT_OBJECT.finditer(window):
+        if len(objects) >= 32:
             return
+        props = {}
+        for name, value in PROPERTY.findall(obj[1]):
+            if (
+                REPORT_WORD.search(name)
+                or PARAM.fullmatch(name)
+                or name in {"format", "mode"}
+            ) and not SENSITIVE.search(name):
+                props[name] = _property_kind(name, value or None)
+        keys = {key.lower() for key in props}
+        if not (
+            keys & DEVICE_KEYS
+            or len(keys & {"day", "week", "month", "year"}) >= 2
+            or any(PERIOD_KEY.fullmatch(key) for key in keys)
+        ):
+            continue
+        target, relation = _call_site(window, obj, symbol)
+        if (
+            relation != "nearby"
+            or keys & DEVICE_KEYS
+            or len(keys) > 1
+            or any(kind.startswith(("number:", "string:")) for kind in props.values())
+        ):
+            objects.add(
+                (
+                    target,
+                    relation,
+                    tuple(sorted(props.items())[:20]),
+                )
+            )
+
+
+def _report_references(text, references, objects):
+    """Find names near report calls, even when a URL lives in a separate module."""
+    for index, match in enumerate(REPORT_REFERENCE.finditer(text)):
+        if index >= 96:
+            return
+        if match.group() != "energyReportInfo":
+            _report_objects(
+                text[max(0, match.start() - 1500) : match.end() + 1500],
+                match.group(),
+                objects,
+            )
+        if len(references) >= 32:
+            continue
         window = text[max(0, match.start() - 800) : match.end() + 1200]
         names = set()
         for name in REPORT_KEY.findall(window):
@@ -67,11 +172,11 @@ def _report_references(text, references):
             references.add((match.group(), tuple(sorted(names)[:24])))
 
 
-def _inspect(text, paths, fields, references):
+def _inspect(text, paths, fields, references, objects):
     text = text.replace(r"\/", "/").replace(r"\u002F", "/").replace(r"\"", '"')
     if not ENERGY.search(text):
         return
-    _report_references(text, references)
+    _report_references(text, references, objects)
     for match in PATH.finditer(text):
         path = match.group()
         if SENSITIVE.search(path) or path.lower().endswith(
@@ -102,6 +207,7 @@ def inspect_plugin(blob: bytes) -> dict:
     result = {"sha256": hashlib.sha256(blob).hexdigest(), "bytes": len(blob)}
     paths, fields = {}, set()
     references = set()
+    objects = set()
     count, remaining = 0, MAX_TEXT
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as package:
@@ -128,7 +234,13 @@ def inspect_plugin(blob: bytes) -> dict:
                 remaining -= len(content)
                 if remaining < 0:
                     return {**result, "status": "text_limit"}
-                _inspect(content.decode("utf-8", "replace"), paths, fields, references)
+                _inspect(
+                    content.decode("utf-8", "replace"),
+                    paths,
+                    fields,
+                    references,
+                    objects,
+                )
                 count += 1
     except (
         zipfile.BadZipFile,
@@ -148,6 +260,10 @@ def inspect_plugin(blob: bytes) -> dict:
             for p in sorted(paths, key=lambda p: (not bool(ENERGY.search(p)), p))
         ],
         "energy_names": sorted(fields),
+        "report_objects": [
+            {"symbol": symbol, "relation": relation, "fields": dict(props)}
+            for symbol, relation, props in sorted(objects)
+        ],
         "report_references": [
             {"symbol": symbol, "nearby_keys": list(keys)}
             for symbol, keys in sorted(references)

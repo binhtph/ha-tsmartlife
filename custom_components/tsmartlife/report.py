@@ -7,9 +7,10 @@ from typing import Any
 
 from .const import PERIODS
 
-# Both forms occur in the 310A0792 plugin. The unprefixed route returned
-# 40404. The /bx route and the report payload still need live validation.
+# The unprefixed route returned 40404. /bx with just applianceId returned
+# 10001 on 310A0792. The vendor's period encoding is still unconfirmed.
 REPORT_PATH = "/bx/v1/api/plugin/getEnergyStatisticsRep"
+TRIAL_TYPES = {"310A0792": "week"}
 PERIOD_NAMES = {
     "today": ("today", "day", "daily"),
     "week": ("week", "weekly", "thisweek"),
@@ -27,6 +28,44 @@ class Report:
     values: dict[str, float] = field(default_factory=dict)
     code: str | None = None
     shape: dict[str, Any] = field(default_factory=dict)
+    hints: tuple[str, ...] = ()
+
+
+def _error_hints(response: dict[str, Any]) -> tuple[str, ...]:
+    """Only emit fixed labels, never the message, IDs or arbitrary text."""
+    messages = [
+        value[:1024].casefold()
+        for source in (response, response.get("data"), response.get("result"))
+        if isinstance(source, dict)
+        for key in (
+            "msg",
+            "message",
+            "errorMsg",
+            "errorMessage",
+            "error",
+            "desc",
+            "retMsg",
+        )
+        if isinstance(value := source.get(key), str) and value.strip()
+    ]
+    if not messages:
+        return ("no_message",)
+    text = " ".join(messages)
+    labels = {
+        "parameter": r"param|argument|参数|tham số",
+        "missing": r"missing|required|empty|not null|缺少|必填|不能为空|不为空|thiếu",
+        "invalid": r"invalid|illegal|incorrect|format|无效|错误|格式|非法|không hợp lệ",
+        "authorization": r"permission|unauthori[sz]ed|forbidden|token|login|权限|登录|授权|đăng nhập",
+        "signature": r"signature|签名",
+        "unsupported": r"unsupported|not supported|不支持",
+        "applianceId": r"appliance_?id|设备编号",
+        "type": r"(?<![a-z])type(?![a-z])|类型",
+        "date": r"date|日期",
+        "time": r"time|时间",
+    }
+    return tuple(
+        label for label, pattern in labels.items() if re.search(pattern, text)
+    ) or ("unclassified",)
 
 
 def _key(value: str) -> str:
@@ -107,6 +146,7 @@ def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
                 "route_unavailable" if code == "40404" else "rejected",
                 code=code if re.fullmatch(r"-?[0-9]{1,9}", code) else None,
                 shape=shape,
+                hints=_error_hints(response),
             )
     if "code" not in response and "retCode" not in response:
         return Report("unrecognized", shape=shape)

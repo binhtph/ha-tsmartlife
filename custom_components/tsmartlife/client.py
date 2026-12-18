@@ -9,7 +9,7 @@ from midealan.cloud import AUTH_ERROR_CODES, MideaCloud
 from midealan.devices.ca.message import MessageCAResponse, MessageQuery
 from midealan.exceptions import MideaLanError
 
-from .report import REPORT_PATH, Report, parse_report
+from .report import REPORT_PATH, TRIAL_TYPES, Report, parse_report
 
 API_ERRORS = (
     MideaLanError,
@@ -76,6 +76,7 @@ class Client:
         self._known: dict[int, Fridge] = {}
         self._listed = 0.0
         self._paused: Report | None = None
+        self.report_type_trial: str | None = None
 
     async def discover(self) -> dict[int, Fridge]:
         """Refresh account membership, renewing an expired session once."""
@@ -112,11 +113,14 @@ class Client:
     async def _report(self, appliance_id: int) -> Report:
         if self._paused is not None:
             return self._paused
+        payload = {"applianceId": str(appliance_id)}
+        fridge = self._known.get(appliance_id)
+        self.report_type_trial = TRIAL_TYPES.get(fridge.model) if fridge else None
+        if self.report_type_trial is not None:
+            payload["type"] = self.report_type_trial
         try:
             async with asyncio.timeout(20):
-                response = await self.cloud.request_signed_proxy(
-                    REPORT_PATH, {"applianceId": str(appliance_id)}
-                )
+                response = await self.cloud.request_signed_proxy(REPORT_PATH, payload)
                 report = parse_report(response, appliance_id)
         except API_ERRORS:
             return Report("connection_error")
