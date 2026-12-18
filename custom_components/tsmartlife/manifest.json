@@ -1,0 +1,12 @@
+{
+  "domain": "tsmartlife",
+  "name": "Toshiba TSmartLife",
+  "codeowners": ["@binhtph"],
+  "config_flow": true,
+  "documentation": "https://github.com/binhtph/ha-tsmartlife",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/binhtph/ha-tsmartlife/issues",
+  "requirements": ["midea-lan==2026.12.0"],
+  "version": "0.1.0"
+}

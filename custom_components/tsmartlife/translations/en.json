@@ -1,0 +1,80 @@
+{
+  "title": "Toshiba TSmartLife",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to TSmartLife",
+        "description": "Use the TSmartLife account that owns the refrigerator. Home Assistant stores the credentials to renew your cloud session.",
+        "data": {
+          "username": "Account",
+          "password": "Password"
+        }
+      },
+      "device": {
+        "title": "Choose a refrigerator",
+        "description": "The optional report is experimental. If the service rejects it or returns an unknown format, download diagnostics from the integration page.",
+        "data": {
+          "appliance_id": "Refrigerator",
+          "energy_report": "Try reading energy statistics from the cloud"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Sign-in rejected. Check your TSmartLife credentials.",
+      "cannot_connect": "Unable to read the TSmartLife appliance list. Try again later.",
+      "no_devices": "This account has no CA refrigerators.",
+      "wrong_account": "The account must include the previously selected refrigerator."
+    },
+    "abort": {
+      "already_configured": "This refrigerator is already configured.",
+      "reauth_successful": "Account updated."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Cloud connection"
+      }
+    },
+    "sensor": {
+      "refrigerator_actual_temp": {
+        "name": "Refrigerator temperature"
+      },
+      "flex_zone_actual_temp": {
+        "name": "Flex zone temperature"
+      },
+      "freezer_actual_temp": {
+        "name": "Freezer temperature"
+      },
+      "energy_today": {
+        "name": "Energy today"
+      },
+      "energy_week": {
+        "name": "Energy this week"
+      },
+      "energy_month": {
+        "name": "Energy this month"
+      },
+      "energy_year": {
+        "name": "Energy this year"
+      },
+      "door_open_count_today": {
+        "name": "Door openings today"
+      },
+      "door_open_duration_today": {
+        "name": "Door open time today"
+      },
+      "report_status": {
+        "name": "Energy report status",
+        "state": {
+          "disabled": "Disabled",
+          "available": "Energy received",
+          "unrecognized": "Unrecognized response",
+          "empty": "No report data",
+          "rejected": "Request rejected",
+          "connection_error": "Request failed"
+        }
+      }
+    }
+  }
+}

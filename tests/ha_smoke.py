@@ -1,0 +1,61 @@
+"""Load the component in a temporary HA instance with mocked cloud I/O."""
+
+import asyncio
+from pathlib import Path
+import shutil
+import tempfile
+from unittest.mock import Mock, patch
+
+from homeassistant import bootstrap, loader
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry
+from midealan.cloud import MideaCloud
+
+
+async def run(config_dir: str) -> None:
+    hass = HomeAssistant(config_dir)
+    loader.async_setup(hass)
+    hass.config.skip_pip = True
+    assert await bootstrap.async_from_config_dict({}, hass)
+    await hass.async_start()
+    try:
+        cloud = Mock(spec=MideaCloud)
+        cloud.login_with_backoff.return_value = True
+        cloud.list_appliances.return_value = {
+            1234: {"type": 202, "online": True, "model": "310A0792"}
+        }
+        cloud.send_transparent.return_value = None
+        cloud.request_signed_proxy.return_value = {
+            "code": 0, "data": {"yearKwh": 123.4}
+        }
+        flow = hass.config_entries.flow
+        start = await flow.async_init("tsmartlife", context={"source": "user"})
+        assert start["step_id"] == "user"
+        with patch("custom_components.tsmartlife.get_midea_cloud", return_value=cloud):
+            pick = await flow.async_configure(start["flow_id"], {
+                "username": "sample@example.invalid", "password": "fake"
+            })
+            assert pick["step_id"] == "device"
+            done = await flow.async_configure(pick["flow_id"], {
+                "appliance_id": "1234", "energy_report": True
+            })
+            await hass.async_block_till_done()
+            entry = done["result"]
+            assert entry.state == ConfigEntryState.LOADED, entry.state
+            registry = entity_registry.async_get(hass)
+            energy = registry.async_get_entity_id("sensor", "tsmartlife", "1234_energy_year")
+            assert energy and hass.states.get(energy).state == "123.4"
+            cloud.request_signed_proxy.return_value = {"code": 40002}
+            await entry.runtime_data.async_refresh()
+            await hass.async_block_till_done()
+            assert hass.states.get(energy).state == "unavailable"
+            assert await hass.config_entries.async_unload(entry.entry_id)
+    finally:
+        await hass.async_stop()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as root:
+        shutil.copytree(Path(__file__).resolve().parents[1] / "custom_components", Path(root) / "custom_components")
+        asyncio.run(run(root))

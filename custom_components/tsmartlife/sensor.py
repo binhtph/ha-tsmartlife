@@ -1,0 +1,80 @@
+"""Refrigerator readings and cloud response status."""
+
+from typing import ClassVar
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+
+from .const import CONF_REPORT, PERIODS, REPORT_STATES
+from .entity import RefrigeratorEntity
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    entities = [
+        Reading(entry, f"{zone}_actual_temp")
+        for zone in ("refrigerator", "flex_zone", "freezer")
+    ]
+    entities.append(ReportStatus(entry, "report_status"))
+    if entry.data[CONF_REPORT]:
+        entities.extend(Reading(entry, f"energy_{period}") for period in PERIODS)
+        entities.append(Reading(entry, "door_open_count_today"))
+        entities.append(Reading(entry, "door_open_duration_today"))
+    async_add_entities(entities)
+
+
+class Reading(RefrigeratorEntity, SensorEntity):
+    """Expose values only while the latest refresh contains the metric."""
+
+    def __init__(self, entry, key: str):
+        super().__init__(entry, key)
+        self.key = key
+        if key.startswith("energy_"):
+            self._attr_device_class = SensorDeviceClass.ENERGY
+            self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        elif key.endswith("_temp"):
+            self._attr_device_class = SensorDeviceClass.TEMPERATURE
+            self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        elif key == "door_open_duration_today":
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
+
+    @property
+    def available(self):
+        return super().available and self.native_value is not None
+
+    @property
+    def native_value(self):
+        snapshot = self.coordinator.data
+        if self.key.endswith("_temp"):
+            return snapshot.temperatures.get(self.key)
+        return snapshot.report.values.get(self.key)
+
+
+class ReportStatus(RefrigeratorEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options: ClassVar[list[str]] = list(REPORT_STATES)
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.report.status
+
+    @property
+    def extra_state_attributes(self):
+        snapshot = self.coordinator.data
+        return {
+            "report_code": snapshot.report.code,
+            "received_fields": sorted(snapshot.report.values),
+            "temperature_query": snapshot.query_status,
+        }

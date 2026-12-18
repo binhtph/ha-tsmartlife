@@ -1,0 +1,196 @@
+"""Cloud and packet tests. No appliance credentials or network required."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import AsyncMock, Mock
+
+from midealan.cloud import MideaCloud, get_midea_cloud
+
+# Run these pure client tests without importing Home Assistant's platform code.
+COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "tsmartlife"
+package = ModuleType("tsmartlife_client_test")
+package.__path__ = [str(COMPONENT)]
+sys.modules[package.__name__] = package
+from tsmartlife_client_test.client import (
+    Client,
+    CloudUnavailable,
+    LoginError,
+    temperatures,
+)
+from tsmartlife_client_test.report import parse_report
+
+
+def ca_frame():
+    frame = bytearray(85)
+    frame[:3] = bytes((0xAA, 84, 0xCA))
+    frame[9] = 3
+    frame[27:30] = bytes((114, 60, 106))
+    frame[-1] = (-sum(frame[1:])) & 255
+    return bytes(frame)
+
+
+class Reports(unittest.TestCase):
+    def test_totals(self):
+        data = {
+            "todayEnergy": {"value": "0.5", "unit": "kW·h"},
+            "weekKwh": 6.4,
+            "energyMonthWh": 20500,
+            "yearlyEnergyKwh": "407.8",
+            "doorOpenCountToday": 0,
+            "doorOpenDurationTodaySeconds": 45,
+        }
+        report = parse_report({"retCode": "0", "result": data}, 123)
+        self.assertEqual(report.status, "available")
+        self.assertEqual(
+            report.values,
+            {
+                "energy_today": 0.5,
+                "energy_week": 6.4,
+                "energy_month": 20.5,
+                "energy_year": 407.8,
+                "door_open_count_today": 0,
+                "door_open_duration_today": 45,
+            },
+        )
+
+    def test_missing_and_zero(self):
+        for bad in [None, "", False, True, "NaN", "Inf", -1, [42]]:
+            self.assertEqual(
+                parse_report({"code": 0, "data": {"todayKWh": bad}}, 123).values, {}
+            )
+        self.assertEqual(
+            parse_report({"code": 0, "data": {"todayKWh": 0}}, 123).values,
+            {"energy_today": 0},
+        )
+        for data in (
+            {"energyYear": 99},
+            {"unit": "kWh", "year": "2026"},
+            {"todayKwh": 1, "dailyKwh": 3},
+            {"todayKwh": 9, "unit": "Wh"},
+        ):
+            self.assertEqual(
+                parse_report({"code": 0, "data": data}, 123).status, "unrecognized"
+            )
+
+    def test_rejection(self):
+        for obj in [
+            {"code": 40002, "data": {"dayKwh": 1}},
+            {"code": 0, "data": {"applianceId": 456, "dayKwh": 1}},
+        ]:
+            self.assertEqual(parse_report(obj, 123).status, "rejected")
+
+    def test_privacy(self):
+        report = parse_report(
+            {
+                "code": 0,
+                "data": {
+                    "password": "SECRET",
+                    "accessToken": "SECRET",
+                    "applianceId": "123",
+                    "energyList": [{"value": "SECRET", "name": "SECRET"}],
+                },
+            },
+            123,
+        )
+        self.assertEqual(
+            report.shape, {"code": "int", "data": {"energyList": [{"value": "str"}]}}
+        )
+
+    def test_temperature_frame(self):
+        frame = ca_frame()
+        self.assertEqual(
+            temperatures(frame),
+            {
+                "refrigerator_actual_temp": 7,
+                "freezer_actual_temp": -20,
+                "flex_zone_actual_temp": 3,
+            },
+        )
+        self.assertEqual(temperatures(frame[:-1]), {})
+        self.assertEqual(temperatures(frame[:-1] + bytes([frame[-1] ^ 1])), {})
+
+    def test_translations(self):
+        def read(name):
+            return json.loads((COMPONENT / name).read_text(encoding="utf-8"))
+
+        en = read("strings.json")
+        self.assertEqual(read("translations/en.json"), en)
+
+        def shape(v):
+            return (
+                {k: shape(i) for k, i in v.items()} if isinstance(v, dict) else type(v)
+            )
+
+        self.assertEqual(shape(en), shape(read("translations/vi.json")))
+
+
+class Cloud(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.cloud = Mock(spec=MideaCloud)
+        self.cloud.login_with_backoff.return_value = True
+        self.cloud.list_appliances.return_value = {
+            123: {"type": 202, "model": "310A0792", "online": True},
+            456: {"type": 172, "model": "AC", "online": True},
+        }
+        self.cloud.send_transparent.return_value = ca_frame()
+        self.client = Client(self.cloud)
+
+    async def test_read(self):
+        self.cloud.request_signed_proxy.return_value = {
+            "code": 0,
+            "data": {"weeklyKWh": 6.4},
+        }
+        self.assertEqual(list(await self.client.discover()), [123])
+        data = await self.client.read(123, True)
+        self.assertEqual(data.report.values, {"energy_week": 6.4})
+        self.assertEqual(data.query_status, "ok")
+        self.cloud.send_transparent.assert_awaited_once_with(
+            123, bytes.fromhex("aa0bca000000000000030028")
+        )
+        self.cloud.list_appliances.assert_awaited_once()
+
+    async def test_unavailable(self):
+        with self.assertRaises(CloudUnavailable):
+            await self.client.read(456, True)
+        self.cloud.send_transparent.assert_not_awaited()
+        self.cloud.request_signed_proxy.assert_not_awaited()
+
+    async def test_refresh(self):
+        devices = self.cloud.list_appliances.return_value
+        self.cloud.last_api_code = 40002
+        self.cloud.list_appliances.side_effect = [None, devices]
+        await self.client.discover()
+        self.cloud.invalidate_login.assert_called_once()
+        self.assertEqual(self.cloud.login_with_backoff.await_count, 2)
+
+    async def test_login_error(self):
+        self.cloud.login_with_backoff.return_value = False
+        self.cloud.last_api_code = 10004
+        with self.assertRaises(LoginError):
+            await self.client.discover()
+
+    async def test_independent_failures(self):
+        self.cloud.request_signed_proxy.return_value = {"code": 40002}
+        self.assertEqual((await self.client.read(123, True)).report.status, "rejected")
+        self.assertTrue((await self.client.read(123, True)).temperatures)
+        self.cloud.request_signed_proxy.assert_awaited_once()
+        self.cloud.send_transparent.side_effect = TimeoutError
+        self.assertEqual((await self.client.read(123, False)).report.status, "disabled")
+
+    async def test_real_transport_with_local_http_mock(self):
+        session = Mock()
+        response = Mock()
+        response.json = AsyncMock(return_value={"code": 0, "data": {"yearKWh": 407.8}})
+        session.request = AsyncMock(return_value=response)
+        cloud = get_midea_cloud("TSmartLife", session, "sample@example.invalid", "fake")
+        cloud.set_access_token("test-session")
+        report = await Client(cloud)._report(123)
+        self.assertEqual(report.values, {"energy_year": 407.8})
+        request = session.request.await_args
+        self.assertTrue(
+            request.args[1].endswith("alias=/v1/api/plugin/getEnergyStatisticsRep")
+        )
+        self.assertEqual(json.loads(request.kwargs["data"]), {"applianceId": "123"})

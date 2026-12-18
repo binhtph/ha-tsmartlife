@@ -1,0 +1,31 @@
+# Toshiba TSmartLife cho Home Assistant
+
+Bản thử nghiệm 0.1.0 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Đọc qua TSmartLife Cloud, chạy song song với Midea AC LAN. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Dữ liệu thiết bị được cập nhật mỗi 30 phút.
+
+**Giới hạn thử nghiệm** — Đã thử bằng dữ liệu mô phỏng. Đăng nhập trên tài khoản của bạn, phản hồi nhiệt độ và API điện năng của 310A0792 cần được xác nhận trên thiết bị. Đường dẫn báo cáo `/v1/api/plugin/getEnergyStatisticsRep` được suy ra từ [tài liệu Midea MRF29D3A trang 19](https://www.midea.com/content/dam/midea-aem/us/manuals/-Updated-MRF29D3A-User-Manual.pdf#page=19) của dòng tủ khác. Cấu trúc dữ liệu trả về của Toshiba vẫn chưa rõ.
+
+## Cài đặt
+
+1. Thêm `https://github.com/binhtph/ha-tsmartlife` vào **HACS → Custom repositories**, chọn **Integration**, tải Toshiba TSmartLife. Hoặc chép thư mục `custom_components/tsmartlife` vào `/config/custom_components/` để có tệp `/config/custom_components/tsmartlife/manifest.json`.
+2. Khởi động lại Home Assistant. Vào **Settings → Devices & services → Add integration → Toshiba TSmartLife**.
+3. Nhập thông tin TSmartLife trong giao diện Home Assistant. HA lưu tài khoản và mật khẩu trong config entry để gia hạn phiên. Bảo vệ bản sao lưu và chỉ chia sẻ dữ liệu chẩn đoán đã kiểm tra.
+4. Chọn tủ và bật **Thử đọc thống kê điện năng từ cloud**. Nếu bỏ chọn, tích hợp chỉ theo dõi trạng thái kết nối và thử đọc nhiệt độ ba ngăn bằng truy vấn CA 03/00.
+
+## Đối chiếu báo cáo
+
+Xem cảm biến **Trạng thái báo cáo điện năng** và thuộc tính `report_code`, `received_fields`, `temperature_query`. Cảm biến kết nối phản ánh trạng thái trong danh sách thiết bị của cloud. Nhiệt độ cần có phản hồi đồng bộ cho truy vấn trạng thái.
+
+| Trạng thái | Ý nghĩa |
+|---|---|
+| available | Đã nhận ít nhất một tổng ngày, tuần, tháng hoặc năm kèm đơn vị Wh hoặc kWh. Đối chiếu đúng kỳ trên ứng dụng trước khi dùng với Energy Dashboard. |
+| rejected, unrecognized | Cloud từ chối hoặc định dạng chưa hỗ trợ. Tích hợp tạm dừng yêu cầu báo cáo tới khi bạn tải lại tích hợp. |
+| empty, connection_error | Thiếu dữ liệu hoặc yêu cầu thất bại. Tích hợp thử lại ở kỳ tiếp theo. |
+| disabled | Đã tắt tính năng thử nghiệm khi cài đặt. |
+
+Các trường chưa có dữ liệu hiển thị unavailable. Cảm biến số lượt và số giây mở cửa chỉ hoạt động nếu báo cáo hợp lệ trả về các trường tương ứng. Các giá trị được đọc từ cloud, không sử dụng số ước tính Powercalc. Chưa có chức năng tự động chốt số Powercalc.
+
+Trong **Settings → Devices & services → Toshiba TSmartLife**, chọn **⋮ → Download diagnostics**. Tệp chẩn đoán của tích hợp chỉ gồm model, trạng thái, mã kết quả, tên trường được lọc và kiểu dữ liệu. Khi báo lỗi, cung cấp phiên bản HA, mã báo cáo và phần `response_shape`. Giữ riêng mật khẩu, token, số serial và mã thiết bị.
+
+## Development
+
+Run `python -m unittest discover -s tests -v` with `midea-lan==2026.12.0`. On Linux with Python 3.14 and Home Assistant 2026.12.2, run `python tests/ha_smoke.py` for a temporary HA instance with mocked cloud calls. The example response fields in the tests are synthetic. See [midea-lan](https://github.com/wuwentao/midea-lan) for the underlying cloud and CA clients.

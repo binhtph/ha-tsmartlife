@@ -1,0 +1,80 @@
+{
+  "title": "Toshiba TSmartLife",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Đăng nhập TSmartLife",
+        "description": "Dùng tài khoản TSmartLife đã liên kết với tủ lạnh. Home Assistant lưu thông tin đăng nhập để gia hạn phiên kết nối cloud.",
+        "data": {
+          "username": "Tài khoản",
+          "password": "Mật khẩu"
+        }
+      },
+      "device": {
+        "title": "Chọn tủ lạnh",
+        "description": "Tính năng đọc điện năng đang thử nghiệm. Nếu dịch vụ từ chối hoặc trả về định dạng lạ, hãy tải dữ liệu chẩn đoán trên trang tích hợp.",
+        "data": {
+          "appliance_id": "Tủ lạnh",
+          "energy_report": "Thử đọc thống kê điện năng từ cloud"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Đăng nhập bị từ chối. Kiểm tra tài khoản và mật khẩu TSmartLife.",
+      "cannot_connect": "Chưa đọc được danh sách thiết bị TSmartLife. Vui lòng thử lại sau.",
+      "no_devices": "Tài khoản này chưa có tủ lạnh loại CA.",
+      "wrong_account": "Hãy dùng tài khoản chứa tủ lạnh đã chọn trước đó."
+    },
+    "abort": {
+      "already_configured": "Tủ này đã được cấu hình.",
+      "reauth_successful": "Đã cập nhật tài khoản."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "online": {
+        "name": "Kết nối cloud"
+      }
+    },
+    "sensor": {
+      "refrigerator_actual_temp": {
+        "name": "Nhiệt độ ngăn mát"
+      },
+      "flex_zone_actual_temp": {
+        "name": "Nhiệt độ ngăn Flex"
+      },
+      "freezer_actual_temp": {
+        "name": "Nhiệt độ ngăn đông"
+      },
+      "energy_today": {
+        "name": "Điện năng hôm nay"
+      },
+      "energy_week": {
+        "name": "Điện năng tuần này"
+      },
+      "energy_month": {
+        "name": "Điện năng tháng này"
+      },
+      "energy_year": {
+        "name": "Điện năng năm nay"
+      },
+      "door_open_count_today": {
+        "name": "Số lần mở cửa hôm nay"
+      },
+      "door_open_duration_today": {
+        "name": "Thời gian mở cửa hôm nay"
+      },
+      "report_status": {
+        "name": "Trạng thái báo cáo điện năng",
+        "state": {
+          "disabled": "Đã tắt",
+          "available": "Đã nhận điện năng",
+          "unrecognized": "Chưa nhận diện được dữ liệu",
+          "empty": "Chưa có dữ liệu",
+          "rejected": "Yêu cầu bị từ chối",
+          "connection_error": "Lỗi kết nối báo cáo"
+        }
+      }
+    }
+  }
+}

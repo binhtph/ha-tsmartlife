@@ -1,0 +1,20 @@
+"""Share only non-identifying information useful for report compatibility."""
+
+from .const import CONF_MODEL
+from .report import REPORT_PATH
+
+
+async def async_get_config_entry_diagnostics(hass, entry):
+    coordinator = entry.runtime_data
+    snapshot = coordinator.data
+    return {
+        "model": entry.data[CONF_MODEL],
+        "cloud_refresh_ok": coordinator.last_update_success,
+        "online": snapshot.online,
+        "temperature_query": snapshot.query_status,
+        "report_path": REPORT_PATH,
+        "report_status": snapshot.report.status,
+        "report_code": snapshot.report.code,
+        "response_shape": snapshot.report.shape,
+        "received_fields": sorted(snapshot.report.values),
+    }
