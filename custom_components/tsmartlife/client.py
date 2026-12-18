@@ -44,6 +44,7 @@ class Snapshot:
     temperatures: dict[str, float]
     report: Report
     query_status: str
+    query_code: int | None = None
 
 
 def temperatures(frame: bytes) -> dict[str, float]:
@@ -121,7 +122,7 @@ class Client:
             return Report("connection_error")
         # A healthy account does not imply that its proxy supports this report.
         # Do not re-login or repeatedly send a request the server rejected.
-        if report.status in {"rejected", "unrecognized"}:
+        if report.status in {"rejected", "unrecognized", "route_unavailable"}:
             self._paused = report
         return report
 
@@ -134,11 +135,15 @@ class Client:
             raise CloudUnavailable
         values = {}
         query_status = "offline"
+        query_code = None
         if fridge.online:
             try:
                 async with asyncio.timeout(15):
                     query = bytes(MessageQuery(0).serialize())
                     frame = await self.cloud.send_transparent(appliance_id, query)
+                    code = self.cloud.last_api_code
+                    if type(code) is int:
+                        query_code = code
                     values = temperatures(frame) if frame else {}
                     query_status = (
                         "ok" if values else "invalid_frame" if frame else "no_reply"
@@ -148,4 +153,4 @@ class Client:
         report = (
             await self._report(appliance_id) if enable_report else Report("disabled")
         )
-        return Snapshot(fridge.online, values, report, query_status)
+        return Snapshot(fridge.online, values, report, query_status, query_code)

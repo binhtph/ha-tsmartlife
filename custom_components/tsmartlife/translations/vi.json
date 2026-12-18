@@ -72,6 +72,7 @@
           "unrecognized": "Chưa nhận diện được dữ liệu",
           "empty": "Chưa có dữ liệu",
           "rejected": "Yêu cầu bị từ chối",
+          "route_unavailable": "Đường dẫn báo cáo không khả dụng (40404)",
           "connection_error": "Lỗi kết nối báo cáo"
         }
       }

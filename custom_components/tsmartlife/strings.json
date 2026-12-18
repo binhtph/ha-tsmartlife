@@ -72,6 +72,7 @@
           "unrecognized": "Unrecognized response",
           "empty": "No report data",
           "rejected": "Request rejected",
+          "route_unavailable": "Report route unavailable (40404)",
           "connection_error": "Request failed"
         }
       }

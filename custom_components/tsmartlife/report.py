@@ -104,7 +104,7 @@ def parse_report(response: dict[str, Any], appliance_id: int) -> Report:
         if name in response and str(response[name]) != "0":
             code = str(response[name])
             return Report(
-                "rejected",
+                "route_unavailable" if code == "40404" else "rejected",
                 code=code if re.fullmatch(r"-?[0-9]{1,9}", code) else None,
                 shape=shape,
             )

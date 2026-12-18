@@ -11,5 +11,6 @@ REPORT_STATES = (
     "unrecognized",
     "empty",
     "rejected",
+    "route_unavailable",
     "connection_error",
 )

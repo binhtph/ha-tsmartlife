@@ -1,5 +1,6 @@
 """Refrigerator readings and cloud response status."""
 
+import math
 from typing import ClassVar
 
 from homeassistant.components.sensor import (
@@ -13,8 +14,10 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_state_change_event
 
-from .const import CONF_REPORT, PERIODS, REPORT_STATES
+from .const import CONF_APPLIANCE, CONF_REPORT, PERIODS, REPORT_STATES
 from .entity import RefrigeratorEntity
 
 
@@ -37,11 +40,13 @@ class Reading(RefrigeratorEntity, SensorEntity):
     def __init__(self, entry, key: str):
         super().__init__(entry, key)
         self.key = key
+        self.lan_id = None
         if key.startswith("energy_"):
             self._attr_device_class = SensorDeviceClass.ENERGY
             self._attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
             self._attr_state_class = SensorStateClass.TOTAL_INCREASING
         elif key.endswith("_temp"):
+            self.lan_id = f"sensor.{entry.data[CONF_APPLIANCE]}_{key}"
             self._attr_device_class = SensorDeviceClass.TEMPERATURE
             self._attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
             self._attr_state_class = SensorStateClass.MEASUREMENT
@@ -49,16 +54,57 @@ class Reading(RefrigeratorEntity, SensorEntity):
             self._attr_device_class = SensorDeviceClass.DURATION
             self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
 
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        if self.lan_id:
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [self.lan_id], self._lan_changed
+                )
+            )
+
+    @callback
+    def _lan_changed(self, event):
+        self.async_write_ha_state()
+
+    def _temperature(self):
+        if self.coordinator.last_update_success:
+            value = self.coordinator.data.temperatures.get(self.key)
+            if value is not None:
+                return value, "tsmartlife_cloud"
+        state = self.hass.states.get(self.lan_id)
+        if state is None or state.attributes.get("restored"):
+            return None, None
+        try:
+            value = float(state.state)
+        except (ValueError, TypeError):
+            return None, None
+        unit = state.attributes.get("unit_of_measurement")
+        if unit == "°F":
+            value = (value - 32) / 1.8
+        elif unit != "°C":
+            return None, None
+        if not math.isfinite(value) or not -40 <= value <= 50:
+            return None, None
+        return value, self.lan_id
+
+    @property
+    def extra_state_attributes(self):
+        if self.lan_id:
+            return {"temperature_source": self._temperature()[1]}
+        return None
+
     @property
     def available(self):
+        if self.lan_id:
+            return self.native_value is not None
         return super().available and self.native_value is not None
 
     @property
     def native_value(self):
-        snapshot = self.coordinator.data
-        if self.key.endswith("_temp"):
-            return snapshot.temperatures.get(self.key)
-        return snapshot.report.values.get(self.key)
+        if self.lan_id:
+            return self._temperature()[0]
+        return self.coordinator.data.report.values.get(self.key)
 
 
 class ReportStatus(RefrigeratorEntity, SensorEntity):
@@ -77,4 +123,5 @@ class ReportStatus(RefrigeratorEntity, SensorEntity):
             "report_code": snapshot.report.code,
             "received_fields": sorted(snapshot.report.values),
             "temperature_query": snapshot.query_status,
+            "temperature_code": snapshot.query_code,
         }

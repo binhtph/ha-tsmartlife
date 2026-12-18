@@ -12,6 +12,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "cloud_refresh_ok": coordinator.last_update_success,
         "online": snapshot.online,
         "temperature_query": snapshot.query_status,
+        "temperature_code": snapshot.query_code,
+        "cloud_temperature_fields": sorted(snapshot.temperatures),
         "report_path": REPORT_PATH,
         "report_status": snapshot.report.status,
         "report_code": snapshot.report.code,

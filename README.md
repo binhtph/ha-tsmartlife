@@ -1,6 +1,8 @@
 # Toshiba TSmartLife cho Home Assistant
 
-Bản thử nghiệm 0.1.0 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Đọc qua TSmartLife Cloud, chạy song song với Midea AC LAN. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Dữ liệu thiết bị được cập nhật mỗi 30 phút.
+Bản thử nghiệm 0.1.1 cho tủ lạnh Toshiba loại CA (0xCA), hướng tới model 310A0792. Yêu cầu Home Assistant Core 2026.12 trở lên, thư viện midea-lan 2026.12.0 và tài khoản TSmartLife đã liên kết tủ. Cloud được cập nhật mỗi 30 phút.
+
+Trên tủ 310A0792 đã thử, cloud nhận diện thiết bị online, truy vấn nhiệt độ trả về `no_reply` và yêu cầu báo cáo điện năng trả mã `40404`. Bản này chưa lấy được kWh trên tủ đó. Khi thiếu nhiệt độ cloud, cảm biến tự theo dõi thay đổi của `sensor.<appliance_id>_<zone>_actual_temp` cùng tủ do Midea AC LAN cung cấp theo tên mặc định. Xem thuộc tính `temperature_source` để biết nguồn đang dùng. Chẩn đoán có thêm `temperature_code` để xác định kết quả truy vấn nhiệt độ độc lập với mã báo cáo.
 
 **Giới hạn thử nghiệm** — Đã thử bằng dữ liệu mô phỏng. Đăng nhập trên tài khoản của bạn, phản hồi nhiệt độ và API điện năng của 310A0792 cần được xác nhận trên thiết bị. Đường dẫn báo cáo `/v1/api/plugin/getEnergyStatisticsRep` được suy ra từ [tài liệu Midea MRF29D3A trang 19](https://www.midea.com/content/dam/midea-aem/us/manuals/-Updated-MRF29D3A-User-Manual.pdf#page=19) của dòng tủ khác. Cấu trúc dữ liệu trả về của Toshiba vẫn chưa rõ.
 
@@ -19,6 +21,7 @@ Xem cảm biến **Trạng thái báo cáo điện năng** và thuộc tính `re
 |---|---|
 | available | Đã nhận ít nhất một tổng ngày, tuần, tháng hoặc năm kèm đơn vị Wh hoặc kWh. Đối chiếu đúng kỳ trên ứng dụng trước khi dùng với Energy Dashboard. |
 | rejected, unrecognized | Cloud từ chối hoặc định dạng chưa hỗ trợ. Tích hợp tạm dừng yêu cầu báo cáo tới khi bạn tải lại tích hợp. |
+| route_unavailable | Mã 40404, có khả năng gateway chưa hỗ trợ đường dẫn báo cáo. Tích hợp tạm dừng truy vấn báo cáo cho đến khi tải lại. |
 | empty, connection_error | Thiếu dữ liệu hoặc yêu cầu thất bại. Tích hợp thử lại ở kỳ tiếp theo. |
 | disabled | Đã tắt tính năng thử nghiệm khi cài đặt. |
 
