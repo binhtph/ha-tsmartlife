@@ -40,7 +40,7 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
         client.cloud = Mock()
         client.cloud._make_general_data.return_value = {}
         client.cloud._api_request = AsyncMock(
-            return_value={"result": [{"url": "https://cdn.appsmb.com/plugin.zip"}]}
+            return_value={"result": [{"url": "https://cdn.msmartlife.net/plugin.zip"}]}
         )
         session = Mock()
 
@@ -63,14 +63,29 @@ class PluginTest(unittest.IsolatedAsyncioTestCase):
             ],
             "310A0792",
         )
-        client.cloud._api_request.return_value = {
-            "result": [{"url": "https://appsmb.com.example.org/file"}]
-        }
-        self.assertEqual(
-            (await analyze(client, 1, session, asyncio.to_thread))["status"],
-            "untrusted_download",
-        )
+        self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
+        for link, reason in (
+            ("https://appsmb.com.example.org/file", "domain"),
+            ("https://msmartlife.net.example.org/file", "domain"),
+            ("https://fakemsmartlife.net/file", "domain"),
+            ("http://cdn.msmartlife.net/file", "scheme"),
+            ("https://cdn.msmartlife.net:8443/file", "port"),
+            ("https://user@cdn.msmartlife.net/file", "userinfo"),
+        ):
+            with self.subTest(link=link):
+                client.cloud._api_request.return_value = {"result": [{"url": link}]}
+                result = await analyze(client, 1, session, asyncio.to_thread)
+                self.assertEqual(result["status"], "untrusted_download")
+                self.assertEqual(result["reason"], reason)
         session.get.assert_called_once()
+        response.status = 302
+        client.cloud._api_request.return_value = {
+            "result": [{"url": "https://cdn.appsmb.com/file"}]
+        }
+        result = await analyze(client, 1, session, asyncio.to_thread)
+        self.assertEqual(result, {"status": "download_failed", "http_status": 302})
+        self.assertEqual(session.get.call_count, 2)
+        self.assertFalse(session.get.call_args.kwargs["allow_redirects"])
 
     def test_empty(self):
         self.assertEqual(inspect_plugin(b"test")["status"], "unreadable_archive")

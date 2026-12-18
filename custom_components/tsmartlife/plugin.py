@@ -20,6 +20,7 @@ VENDORS = (
     "midea.net",
     "midea.com.cn",
     "msmartlife.com",
+    "msmartlife.net",
     "smartmidea.net",
 )
 ENERGY = re.compile(
@@ -165,17 +166,21 @@ async def analyze(client: Client, appliance_id: int, session, run_local) -> dict
             if len(matches) != 1 or not isinstance(matches[0].get("url"), str):
                 return {"status": "ambiguous_metadata"}
             url = URL(matches[0]["url"], encoded=True)
-            host = url.raw_host or ""
-            if (
-                url.scheme != "https"
-                or url.port != 443
-                or url.user is not None
-                or url.password is not None
-                or not any(host == v or host.endswith("." + v) for v in VENDORS)
-            ):
+            host = (url.raw_host or "").lower()
+            reason = None
+            if url.scheme != "https":
+                reason = "scheme"
+            elif url.port != 443:
+                reason = "port"
+            elif url.user is not None or url.password is not None:
+                reason = "userinfo"
+            elif not any(host == v or host.endswith("." + v) for v in VENDORS):
+                reason = "domain"
+            if reason:
                 suffix = ".".join(host.lower().split(".")[-2:])
                 return {
                     "status": "untrusted_download",
+                    "reason": reason,
                     "domain_suffix": suffix
                     if re.fullmatch(r"[a-z-]{2,30}\.[a-z]{2,12}", suffix)
                     else None,
